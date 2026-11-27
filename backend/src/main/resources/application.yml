@@ -22,10 +22,13 @@ igs:
   port: 6163
   mapDoc: wh_facility_main
   timeoutMs: 60000
-  # T-021 功能服务（服务区分析工作流），走 igs/rest/mrfws/execute/{flowNo}
+  # T-021 功能服务：网络分析（服务区分析）工作流。
+  # 经 Manager 调用：POST http://<manager>/manager/workflow/execute，form：id=<serviceName>&parameters=[{key,value}...]
+  # 注意：不要走 IGServer 直连 /igs/rest/mrfws/execute/{flowNo}——该端点忽略 netClsUrl，硬编码示例网络“武汉道路网”。
+  serviceName: 600366
   serviceArea:
     flowNo: 600366
-    netClsUrl: gdbp://MapGisLocal/sample/ds/网络分析/ncls/道路交通网
+    netClsUrl: gdbp://mapgislocal/wh_facility/fds/ROAD/ncls/ROAD_NET
     dataDir: ./data
     maxCenters: 200
 
