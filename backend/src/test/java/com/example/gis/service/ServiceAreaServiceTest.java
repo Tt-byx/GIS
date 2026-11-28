@@ -93,6 +93,31 @@ class ServiceAreaServiceTest {
         }
     }
 
+    // ============================================================ 权值范围入参
+
+    @Nested
+    @DisplayName("rangeValue")
+    class RangeValue {
+
+        @Test
+        @DisplayName("默认米：步行 5 分钟 0.4 km → 400")
+        void shouldRenderMeters() {
+            assertThat(ServiceAreaService.rangeValue(5, "WALK", "M")).isEqualTo("400");
+        }
+
+        @Test
+        @DisplayName("驾车 15 分钟 7.5 km → 7500 米")
+        void shouldRenderDriveMeters() {
+            assertThat(ServiceAreaService.rangeValue(15, "DRIVE", "M")).isEqualTo("7500");
+        }
+
+        @Test
+        @DisplayName("千米：步行 10 分钟 0.8 km → 0.8")
+        void shouldRenderKilometers() {
+            assertThat(ServiceAreaService.rangeValue(10, "WALK", "KM")).isEqualTo("0.8");
+        }
+    }
+
     // ============================================================ 几何覆盖
 
     @Nested

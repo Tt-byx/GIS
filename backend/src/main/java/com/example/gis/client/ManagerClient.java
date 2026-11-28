@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 /**
  * MapGIS Server Manager（管理端）HTTP 客户端。
@@ -84,15 +85,26 @@ public class ManagerClient {
      * </ul>
      */
     public String runServiceArea(int flowNo, String netClsUrl, String centerPointsJson, double nearDis) {
+        return runServiceArea(flowNo, netClsUrl, centerPointsJson, nearDis, Map.of());
+    }
+
+    /**
+     * 同上，并追加工作流自定义参数（方案 A：把“权值范围”绑定成入参后，用 {@code extraParams} 传值）。
+     *
+     * @param extraParams 额外入参，如 {@code {"distance":"400"}}；为空表示工作流用固定范围
+     */
+    public String runServiceArea(int flowNo, String netClsUrl, String centerPointsJson, double nearDis,
+                                 Map<String, String> extraParams) {
         ensureLogin();
 
-        List<Param> params = List.of(
+        List<Param> params = new ArrayList<>(List.of(
                 new Param("netClsUrl", netClsUrl),
                 new Param("centerPointsJsonInfo", centerPointsJson),
                 new Param("nearDis", String.valueOf(nearDis)),
                 new Param("compress", "false"),
                 new Param("compressionRatio", "1"),
-                new Param("result", ""));
+                new Param("result", "")));
+        extraParams.forEach((key, value) -> params.add(new Param(key, value)));
 
         String body = execute(flowNo, writeJson(params));
         return parseWkt(body);

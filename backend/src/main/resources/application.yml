@@ -31,6 +31,10 @@ igs:
     netClsUrl: gdbp://mapgislocal/wh_facility/fds/ROAD/ncls/ROAD_NET
     # 中心点吸附容差（度）。$0.005° ≈ 550 m；过小会捕获不到中心点而返回空几何（→3002）。
     snapTolerance: 0.005
+    # 方案 A：工作流“权值范围”绑定的入参名，需与 Manager 工作流编辑器里的参数名一致。
+    # 留空则工作流使用固定范围。单位：M 米（权 LENGTH_M）/ KM 千米 / DEG 度。
+    rangeParam: distance
+    rangeUnit: M
     dataDir: ./data
     maxCenters: 200
 

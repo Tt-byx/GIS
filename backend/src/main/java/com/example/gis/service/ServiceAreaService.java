@@ -65,6 +65,8 @@ public class ServiceAreaService {
     /** 步行按 4.8 km/h 折算，驾车按 30 km/h 折算，用于把"分钟阈值"换成路网搜索半径（km）。 */
     private static final double WALK_KM_PER_MIN = 0.08;
     private static final double DRIVE_KM_PER_MIN = 0.50;
+    /** 1 度纬度对应的公里数，仅 {@code rangeUnit=DEG} 时使用。 */
+    private static final double KM_PER_DEGREE = 111.32;
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
@@ -88,6 +90,17 @@ public class ServiceAreaService {
      */
     @Value("${igs.serviceArea.snapTolerance:0.005}")
     private double snapTolerance;
+
+    /**
+     * 方案 A：工作流“权值范围”绑定的入参名。与 Manager 工作流编辑器里的参数名保持一致。
+     * 留空表示工作流仍用固定范围（此前的状态）。
+     */
+    @Value("${igs.serviceArea.rangeParam:distance}")
+    private String rangeParam;
+
+    /** 范围单位：{@code M} 米（ROAD_NET 的权 LENGTH_M 即为米）/ {@code KM} 千米 / {@code DEG} 度。 */
+    @Value("${igs.serviceArea.rangeUnit:M}")
+    private String rangeUnit;
 
     /** 居住点，覆盖判定只需平面坐标 + 展示字段。 */
     public record Point(String code, String name, String streetCode, double lon, double lat) {
@@ -132,7 +145,9 @@ public class ServiceAreaService {
             boolean[] covered = null;
             for (Integer threshold : thresholds) {
                 // nearDis 是“容差”（中心点吸附到路网的最大距离，单位度），不是服务区半径。
-                String wkt = managerClient.runServiceArea(flowNo, netClsUrl, centerPoints, snapTolerance);
+                // 范围由 rangeParam 传入（方案 A：工作流“权值范围”已绑定该入参）。
+                String wkt = managerClient.runServiceArea(flowNo, netClsUrl, centerPoints,
+                        snapTolerance, rangeParam(threshold, req.getTravelMode()));
                 boolean[] flags = coverage(wkt, residents);
                 ServiceAreaResp.Area area = new ServiceAreaResp.Area();
                 area.setThreshold(threshold);
@@ -194,13 +209,28 @@ public class ServiceAreaService {
     /**
      * 分钟阈值 → 路网搜索半径（km）。
      *
-     * <p>注意：已发布的工作流 600366 只暴露 {@code netClsUrl / centerPointsJsonInfo / nearDis(容差) /
-     * compress / compressionRatio}，没有“权值范围”参数，服务区大小固定在活动配置里。
-     * 因此当前无法把分钟阈值真正作用到几何上，本换算为后续工作流支持范围参数时保留。
+     * <p>步行按 4.8 km/h、驾车按 30 km/h 折算。
      */
     static double radiusKm(int minutes, String travelMode) {
         double speed = "DRIVE".equalsIgnoreCase(travelMode) ? DRIVE_KM_PER_MIN : WALK_KM_PER_MIN;
         return BigDecimal.valueOf(minutes * speed).setScale(3, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    /**
+     * 把阈值换成工作流“权值范围”入参，按 {@code rangeUnit} 输出。
+     *
+     * <p>ROAD_NET 的权是 {@code ROAD.LENGTH_M}（米），因此默认单位 M：
+     * 步行 5 分钟 ≈ 0.4 km → 400。
+     */
+    static String rangeValue(int minutes, String travelMode, String rangeUnit) {
+        double km = radiusKm(minutes, travelMode);
+        String unit = rangeUnit == null ? "M" : rangeUnit.trim().toUpperCase();
+        return switch (unit) {
+            case "KM" -> BigDecimal.valueOf(km).stripTrailingZeros().toPlainString();
+            case "DEG" -> BigDecimal.valueOf(km / KM_PER_DEGREE)
+                    .setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+            default -> String.valueOf(Math.round(km * 1000));
+        };
     }
 
     /**
@@ -335,6 +365,14 @@ public class ServiceAreaService {
                     .append('}');
         }
         return sb.append(']').toString();
+    }
+
+    /** 单阈值对应的额外入参；{@code rangeParam} 未配置时返回空 Map（工作流仍用固定范围）。 */
+    private Map<String, String> rangeParam(int minutes, String travelMode) {
+        if (rangeParam == null || rangeParam.isBlank()) {
+            return Map.of();
+        }
+        return Map.of(rangeParam.trim(), rangeValue(minutes, travelMode, rangeUnit));
     }
 
     // ================================================================ 校验

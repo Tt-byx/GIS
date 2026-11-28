@@ -148,7 +148,7 @@ class ManagerClientTest {
         });
 
         String wkt = client.runServiceArea(600366, "gdbp://mapgislocal/wh_facility/fds/ROAD/ncls/ROAD_NET",
-                "[{\"x\":114.28,\"y\":30.57,\"capacity\":300}]", 0.1);
+                "[{\"x\":114.28,\"y\":30.57,\"capacity\":300}]", 0.005, java.util.Map.of("distance", "400"));
 
         assertThat(wkt).isEqualTo("POLYGON ((1.0 2.0, 3.0 4.0, 1.0 2.0))");
         assertThat(loginBody.get()).contains("username=admin").contains("password=");
@@ -157,7 +157,9 @@ class ManagerClientTest {
         assertThat(executeBody.get())
                 .contains("id=600366")
                 .contains("netClsUrl")
-                .contains("centerPointsJsonInfo");
+                .contains("centerPointsJsonInfo")
+                .contains("distance")
+                .contains("400");
     }
 
     // ============================================================ 脚手架
