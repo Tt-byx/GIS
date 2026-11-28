@@ -108,7 +108,7 @@ public class ManagerClient {
         login();
     }
 
-    private void login() {
+    private synchronized void login() {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("username", username);
         form.add("password", encryptPassword());
@@ -181,15 +181,18 @@ public class ManagerClient {
         // 401 表示 token/会话失效，重新登录后重试一次。
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                ResponseEntity<String> resp = restClient.post()
+                // Manager 对 /workflow/execute 返回 application/octet-stream，
+                // 用 byte[] 接收再按 UTF-8 解码，避免 String 转换器拒收该 content-type。
+                ResponseEntity<byte[]> resp = restClient.post()
                         .uri(baseUrl + "/manager/workflow/execute")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .header("X-Token", token)
                         .header(HttpHeaders.COOKIE, "IGS_MANAGER_ID=" + sessionId)
                         .body(form)
                         .retrieve()
-                        .toEntity(String.class);
-                return resp.getBody();
+                        .toEntity(byte[].class);
+                byte[] body = resp.getBody();
+                return body == null ? null : new String(body, StandardCharsets.UTF_8);
             } catch (ResourceAccessException e) {
                 throw new BizException(ErrorCode.IGS_UNAVAILABLE);
             } catch (RestClientResponseException e) {

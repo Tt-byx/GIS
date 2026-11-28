@@ -82,6 +82,13 @@ public class ServiceAreaService {
     @Value("${igs.serviceArea.maxCenters:200}")
     private int maxCenters;
 
+    /**
+     * 中心点吸附容差（度）。设施坐标不一定正好落在路网线上，容差过小会“捕获不到中心点”
+     * 导致空结果；0.005° ≈ 550 m，可覆盖常见偏移。
+     */
+    @Value("${igs.serviceArea.snapTolerance:0.005}")
+    private double snapTolerance;
+
     /** 居住点，覆盖判定只需平面坐标 + 展示字段。 */
     public record Point(String code, String name, String streetCode, double lon, double lat) {
     }
@@ -124,8 +131,8 @@ public class ServiceAreaService {
             List<ServiceAreaResp.Area> areas = new ArrayList<>(thresholds.size());
             boolean[] covered = null;
             for (Integer threshold : thresholds) {
-                String wkt = managerClient.runServiceArea(
-                        flowNo, netClsUrl, centerPoints, radiusKm(threshold, req.getTravelMode()));
+                // nearDis 是“容差”（中心点吸附到路网的最大距离，单位度），不是服务区半径。
+                String wkt = managerClient.runServiceArea(flowNo, netClsUrl, centerPoints, snapTolerance);
                 boolean[] flags = coverage(wkt, residents);
                 ServiceAreaResp.Area area = new ServiceAreaResp.Area();
                 area.setThreshold(threshold);
@@ -184,7 +191,13 @@ public class ServiceAreaService {
         return sorted;
     }
 
-    /** 分钟阈值 → 路网搜索半径（km）。 */
+    /**
+     * 分钟阈值 → 路网搜索半径（km）。
+     *
+     * <p>注意：已发布的工作流 600366 只暴露 {@code netClsUrl / centerPointsJsonInfo / nearDis(容差) /
+     * compress / compressionRatio}，没有“权值范围”参数，服务区大小固定在活动配置里。
+     * 因此当前无法把分钟阈值真正作用到几何上，本换算为后续工作流支持范围参数时保留。
+     */
     static double radiusKm(int minutes, String travelMode) {
         double speed = "DRIVE".equalsIgnoreCase(travelMode) ? DRIVE_KM_PER_MIN : WALK_KM_PER_MIN;
         return BigDecimal.valueOf(minutes * speed).setScale(3, RoundingMode.HALF_UP).doubleValue();

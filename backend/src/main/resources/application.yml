@@ -29,6 +29,8 @@ igs:
   serviceArea:
     flowNo: 600366
     netClsUrl: gdbp://mapgislocal/wh_facility/fds/ROAD/ncls/ROAD_NET
+    # 中心点吸附容差（度）。$0.005° ≈ 550 m；过小会捕获不到中心点而返回空几何（→3002）。
+    snapTolerance: 0.005
     dataDir: ./data
     maxCenters: 200
 
