@@ -32,6 +32,14 @@ igs:
     dataDir: ./data
     maxCenters: 200
 
+# Manager（管理端，端口 9999）功能服务调用。密码经环境变量注入（AR-27），默认安装密码为 sa.mapgis。
+manager:
+  ip: 127.0.0.1
+  port: 9999
+  username: ${MANAGER_USER:admin}
+  password: ${MANAGER_PASS:}
+  timeoutMs: 60000
+
 amap:
   key: ${AMAP_KEY:}
 

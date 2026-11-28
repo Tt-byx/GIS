@@ -1,6 +1,6 @@
 package com.example.gis.service;
 
-import com.example.gis.client.IgsClient;
+import com.example.gis.client.ManagerClient;
 import com.example.gis.common.BizException;
 import com.example.gis.common.ErrorCode;
 import com.example.gis.dto.ServiceAreaReq;
@@ -39,14 +39,14 @@ import java.util.regex.Pattern;
 /**
  * API-05 网络服务区分析（SPEC/03-api-contract.md §7）。
  *
- * <p>调用链：请求 → 参数校验 → 24h 幂等缓存 → 设施中心点 → IGServer 功能服务
- * （{@code igs/rest/mrfws/execute/{flowNo}}，即 T-021 发布的"服务区分析"工作流）
+ * <p>调用链：请求 → 参数校验 → 24h 幂等缓存 → 设施中心点 → Manager 功能服务
+ * （{@code /manager/workflow/execute}，即 T-021 的"服务区分析"工作流）
  * → 几何落库 → 覆盖率。
  *
  * <p>硬性约束：
  * <ul>
- *   <li>MUST NOT 用缓冲区代替服务区 —— 几何全部来自 IGServer 返回值；</li>
- *   <li>MUST NOT 返回空 geomWkt 却标记成功 —— IgsClient 已在缺几何时抛 3002；</li>
+ *   <li>MUST NOT 用缓冲区代替服务区 —— 几何全部来自 Manager 功能服务返回值；</li>
+ *   <li>MUST NOT 返回空 geomWkt 却标记成功 —— ManagerClient 已在缺几何时抛 3002；</li>
  *   <li>计算耗时 &gt; 55s → 4001。</li>
  * </ul>
  */
@@ -68,7 +68,7 @@ public class ServiceAreaService {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
-    private final IgsClient igsClient;
+    private final ManagerClient managerClient;
 
     @Value("${igs.serviceArea.flowNo:600366}")
     private int flowNo;
@@ -124,7 +124,7 @@ public class ServiceAreaService {
             List<ServiceAreaResp.Area> areas = new ArrayList<>(thresholds.size());
             boolean[] covered = null;
             for (Integer threshold : thresholds) {
-                String wkt = igsClient.runServiceArea(
+                String wkt = managerClient.runServiceArea(
                         flowNo, netClsUrl, centerPoints, radiusKm(threshold, req.getTravelMode()));
                 boolean[] flags = coverage(wkt, residents);
                 ServiceAreaResp.Area area = new ServiceAreaResp.Area();
