@@ -6,7 +6,7 @@
  */
 import { getMap, isMapReady } from '@/core/mapInstance'
 import { eventBus, EVENTS } from '@/core/eventBus'
-import { IGS_BASE, MAP_DOC_NAME, MIN_ZOOM, MAX_ZOOM } from '@/config'
+import { IGS_BASE, MAP_DOC_NAME, TILE_SERVICE_NAME, MIN_ZOOM, MAX_ZOOM } from '@/config'
 import http from '@/api/http'
 import { useMapStore } from '@/stores/mapStore'
 
@@ -48,7 +48,7 @@ async function fetchTiandituToken() {
  * @returns {object} Leaflet TileLayer
  */
 function buildMapgisLayer() {
-  const url = `${IGS_BASE}/igs/rest/services/Tile/${MAP_DOC_NAME}/TileServer/{z}/{y}/{x}`
+  const url = `${IGS_BASE}/rest/mrms/tile/${TILE_SERVICE_NAME}/{z}/{y}/{x}`
   return globalThis.L.tileLayer(url, {
     minZoom: MIN_ZOOM,
     maxZoom: MAX_ZOOM,

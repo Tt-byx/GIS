@@ -9,15 +9,18 @@ export const IGS_BASE = '/igs'
 /** 业务接口前缀 */
 export const API_BASE = '/api/v1'
 
-/** IGServer 地图文档名 */
-export const MAP_DOC_NAME = 'wh_facility'
+/** IGServer 地图文档服务名（2026-11-30 更正为实际发布名，见 docs/服务发布清单.md §2.1） */
+export const MAP_DOC_NAME = 'wh_facility_main'
+
+/** IGServer 瓦片服务名（§2.3） */
+export const TILE_SERVICE_NAME = 'wh_facility_tile'
 
 /** 图层索引（03 §11.2，A-11：必须与 IGServer 发布结果一致） */
 export const LAYERS = {
-  LAYER_FACILITY: 'wh_facility/0',
-  LAYER_DISTRICT: 'wh_facility/1',
-  LAYER_STREET: 'wh_facility/2',
-  LAYER_RESIDENTIAL: 'wh_facility/3',
+  LAYER_FACILITY: 'wh_facility_main/0',
+  LAYER_DISTRICT: 'wh_facility_main/1',
+  LAYER_STREET: 'wh_facility_main/2',
+  LAYER_RESIDENTIAL: 'wh_facility_main/3',
 }
 
 /** 请求超时（毫秒，03 §2.1） */

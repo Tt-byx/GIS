@@ -11,6 +11,7 @@ import { eventBus, EVENTS } from '@/core/eventBus'
 import { formatCoordinate, isValidLonLat } from '@/core/geoUtil'
 import { DEFAULT_CENTER, DEFAULT_ZOOM, MIN_ZOOM, MAX_ZOOM } from '@/config'
 import http from '@/api/http'
+import { setBasemap } from './basemap'
 
 /** 视野历史栈（FR-M1-02 处理规则 3：深度上限 10） */
 const MAX_HISTORY = 10
@@ -114,7 +115,8 @@ export async function initMap(containerId = 'map') {
   }
 
   const map = globalThis.L.map(containerId, {
-    center: DEFAULT_CENTER,
+    // 配置中心是 [lon, lat]，Leaflet 需要 [lat, lng]
+    center: [DEFAULT_CENTER[1], DEFAULT_CENTER[0]],
     zoom: DEFAULT_ZOOM,
     minZoom: MIN_ZOOM,
     maxZoom: MAX_ZOOM,
@@ -124,6 +126,9 @@ export async function initMap(containerId = 'map') {
   setMap(map)
 
   attachControls(map)
+
+  // FR-M1-01 处理规则 4：建图后立即加载默认底图（否则地图区域为空白）
+  await setBasemap('mapgis')
 
   // FR-M1-02 处理规则 4：平移/缩放结束压入历史栈；同步发射 viewchange
   pushHistory({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM })

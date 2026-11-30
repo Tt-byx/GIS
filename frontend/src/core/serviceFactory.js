@@ -8,19 +8,19 @@ import { IGS_BASE, MAP_DOC_NAME } from '@/config'
 /**
  * 拼装要素服务 URL。
  * @param {string} [docName] 地图文档名，默认取配置
- * @returns {string} 形如 /igs/rest/services/Map/wh_facility/FeatureServer
+ * @returns {string} 形如 /igs/rest/services/wh_facility_main/FeatureServer
  */
 export function buildFeatureServerUrl(docName = MAP_DOC_NAME) {
-  return `${IGS_BASE}/rest/services/Map/${docName}/FeatureServer`
+  return `${IGS_BASE}/rest/services/${docName}/FeatureServer`
 }
 
 /**
  * 拼装地图文档服务 URL。
  * @param {string} [docName] 地图文档名，默认取配置
- * @returns {string} 形如 /igs/rest/services/Map/wh_facility/MapServer
+ * @returns {string} 形如 /igs/rest/services/wh_facility_main/MapServer
  */
 export function buildMapServerUrl(docName = MAP_DOC_NAME) {
-  return `${IGS_BASE}/rest/services/Map/${docName}/MapServer`
+  return `${IGS_BASE}/rest/services/${docName}/MapServer`
 }
 
 /**

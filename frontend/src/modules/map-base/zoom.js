@@ -54,7 +54,8 @@ export function resetView() {
     console.warn('地图实例未就绪，无法复位视图')
     return
   }
-  map.setView(DEFAULT_CENTER, DEFAULT_ZOOM)
+  // 配置中心是 [lon, lat]，Leaflet 需要 [lat, lng]
+  map.setView([DEFAULT_CENTER[1], DEFAULT_CENTER[0]], DEFAULT_ZOOM)
 }
 
 /**
@@ -71,7 +72,9 @@ export function prevView() {
   if (!prev) {
     return false
   }
-  map.setView(prev.center, prev.zoom)
+  // popHistory 存的是 [lon, lat]，Leaflet 需要 [lat, lng]
+  const center = prev.center
+  map.setView([center[1], center[0]], prev.zoom)
   return true
 }
 
