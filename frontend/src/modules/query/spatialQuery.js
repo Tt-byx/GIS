@@ -276,8 +276,9 @@ export async function queryByClick(options) {
   // facCode 升序展示，与 API-02 的稳定排序语义一致（03 §4 业务规则 3）
   list.sort((a, b) => String(a.facCode || '').localeCompare(String(b.facCode || '')))
 
+  // 命中 1 个要素：载荷为完整设施对象（属性面板直接装配，FR-M2-02 规则 3）
   if (list.length === 1) {
-    eventBus.emit(EVENTS.FEATURE_SELECT, { facCode: list[0].facCode })
+    eventBus.emit(EVENTS.FEATURE_SELECT, list[0])
   }
   const visible = list.slice(0, CLICK_SELECT_MAX)
   return { total: list.length, list: visible }

@@ -56,9 +56,9 @@ export async function searchByAttr() {
 
 /**
  * 定位到指定设施（FR-M2-01 规则 4：点击列表项触发；FR-M2-05 规则 4：选中候选触发）。
- * Leaflet 的坐标顺序是 [lat, lon]；带 facCode 时广播选中事件供属性面板打开
- * （候选点不在设施库时调用方不传 facCode，仅定位不弹面板，FR-M2-05 规则 4）。
- * @param {{lon: number, lat: number, facCode?: string, zoom?: number}} target
+ * Leaflet 的坐标顺序是 [lat, lon]；带 facCode 时广播选中事件，载荷为完整设施对象
+ * （属性面板直接装配，FR-M2-02 规则 3；候选点不在设施库时调用方不传 facCode，仅定位不弹面板）。
+ * @param {{lon: number, lat: number, facCode?: string, zoom?: number}} target 完整设施对象或坐标
  * @returns {void}
  */
 export function flyToFeature(target) {
@@ -72,6 +72,7 @@ export function flyToFeature(target) {
   }
   map.flyTo([lat, lon], zoom)
   if (facCode) {
-    eventBus.emit(EVENTS.FEATURE_SELECT, { facCode })
+    // 载荷携带完整 target（含 name/15 字段），装配层可直接渲染面板（FR-M2-02 规则 3）
+    eventBus.emit(EVENTS.FEATURE_SELECT, { ...target })
   }
 }

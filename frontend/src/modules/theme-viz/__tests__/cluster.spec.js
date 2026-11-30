@@ -18,7 +18,7 @@ import {
   normalizeClusterOptions,
   toggleFacilityLayer,
   CLUSTER_LAYER_ID,
-  FACILITY_LAYER_ID,
+  FACILITY_LAYER_IDS,
   CLUSTER_LABEL_MIN_FONT_PX,
 } from '../index'
 import { hasLayer } from '@/core/layerRegistry'
@@ -86,7 +86,9 @@ describe('FR-M3-04 聚合图', () => {
     }
     getMapMock.mockReturnValue(fakeMap)
     removeFromMap(CLUSTER_LAYER_ID)
-    removeFromMap(FACILITY_LAYER_ID)
+    for (const id of FACILITY_LAYER_IDS) {
+      removeFromMap(id)
+    }
     fakeMap.removeLayer.mockClear()
     fakeMap.addLayer.mockClear()
   })
@@ -129,20 +131,28 @@ describe('FR-M3-04 聚合图', () => {
     expect(targetZoom).toBe(12 + 2)
   })
 
-  it('聚合开启时原设施点层隐藏、关闭时恢复（FR-M3-04 规则 4）', () => {
-    // 先登记设施点层并放上地图（hasLayer 桩按"在图上"集合状态化，模拟真实移除效果）
-    const facilityLayer = { addTo: vi.fn(), options: {} }
-    registerLayer(FACILITY_LAYER_ID, facilityLayer)
-    const onMap = new Set([facilityLayer])
+  it('聚合开启时全部五类设施层隐藏、关闭时恢复（FR-M3-04 规则 4）', () => {
+    // 登记五类设施层并全部放上地图（hasLayer 桩按"在图上"集合状态化，模拟真实移除效果）
+    const facilityLayers = {}
+    const onMap = new Set()
+    for (const id of FACILITY_LAYER_IDS) {
+      facilityLayers[id] = { addTo: vi.fn(), options: {} }
+      registerLayer(id, facilityLayers[id])
+      onMap.add(facilityLayers[id])
+    }
     fakeMap.hasLayer = vi.fn((layer) => onMap.has(layer))
     fakeMap.removeLayer.mockImplementation((layer) => onMap.delete(layer))
     fakeMap.removeLayer.mockClear()
 
     applyCluster(makePoints(10))
-    expect(onMap.has(facilityLayer)).toBe(false)
+    for (const id of FACILITY_LAYER_IDS) {
+      expect(onMap.has(facilityLayers[id])).toBe(false)
+    }
 
     clearCluster()
-    expect(facilityLayer.addTo).toHaveBeenCalledWith(fakeMap)
+    for (const id of FACILITY_LAYER_IDS) {
+      expect(facilityLayers[id].addTo).toHaveBeenCalledWith(fakeMap)
+    }
     expect(hasLayer(CLUSTER_LAYER_ID)).toBe(false)
   })
 

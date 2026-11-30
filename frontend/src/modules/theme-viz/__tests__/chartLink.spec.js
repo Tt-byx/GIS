@@ -78,7 +78,7 @@ describe('FR-M3-05 统计图表联动', () => {
     const layers = {}
     for (const code of CATEGORY_CODES) {
       layers[code] = { setOpacity: vi.fn(), options: { opacity: 1 } }
-      registerLayer(`category-${code}`, layers[code])
+      registerLayer(`facility-${code.toLowerCase()}`, layers[code])
     }
     getMapMock.mockReturnValue({ hasLayer: vi.fn(() => true), removeLayer: vi.fn() })
     const visibilityEvents = []
@@ -108,7 +108,7 @@ describe('FR-M3-05 统计图表联动', () => {
 
     eventBus.off(EVENTS.LAYER_VISIBILITYCHANGE, onVisibility)
     for (const code of CATEGORY_CODES) {
-      removeFromMap(`category-${code}`)
+      removeFromMap(`facility-${code.toLowerCase()}`)
     }
   })
 

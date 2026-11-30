@@ -84,19 +84,22 @@ describe('FR-M2-01 属性查询', () => {
     expect(EMPTY_RESULT_TEXT).toBe('未找到符合条件的设施，请放宽筛选条件')
   })
 
-  it('AC-M2-01-4：点击列表项定位到设施，缩放级别=16', () => {
+  it('AC-M2-01-4：点击列表项定位到设施，缩放级别=16，选中载荷为完整设施', () => {
     const fakeMap = { flyTo: vi.fn() }
     getMapMock.mockReturnValue(fakeMap)
     const selectSpy = vi.fn()
     eventBus.on(EVENTS.FEATURE_SELECT, selectSpy)
 
-    flyToFeature({ lon: 114.398765, lat: 30.512345, facCode: '420111-MED-CHS-0007' })
+    const target = { lon: 114.398765, lat: 30.512345, facCode: '420111-MED-CHS-0007', name: '关山街社区卫生服务中心' }
+    flyToFeature(target)
 
     // Leaflet 坐标顺序 [lat, lon]；缩放固定 16（AC-M2-01-4）
     expect(fakeMap.flyTo).toHaveBeenCalledWith([30.512345, 114.398765], FLY_TO_ZOOM)
     expect(FLY_TO_ZOOM).toBe(16)
-    // 带 facCode 时广播选中事件，供属性面板打开（FR-M2-05 规则 4）
-    expect(selectSpy).toHaveBeenCalledWith({ facCode: '420111-MED-CHS-0007' })
+    // 载荷携带完整设施对象（属性面板直接装配，FR-M2-02 规则 3）
+    expect(selectSpy).toHaveBeenCalledTimes(1)
+    const [payload] = selectSpy.mock.calls[0]
+    expect(payload).toEqual(expect.objectContaining({ facCode: '420111-MED-CHS-0007', name: '关山街社区卫生服务中心' }))
     eventBus.off(EVENTS.FEATURE_SELECT, selectSpy)
   })
 })

@@ -172,14 +172,15 @@ export function locateDistrict(districtCode, center) {
 }
 
 /**
- * 取参与联动的五类设施图层（layerRegistry 按 'category-<L1>' 登记约定）。
- * R3 的图层树（T-042）按此约定登记后联动即生效；未登记的类别跳过。
- * @returns {Array<[string, object]>}
+ * 取参与联动的五类设施图层（layerRegistry 按 'facility-<大类编码小写>' 登记，
+ * 与 R3 图层树/mapStore 的 FACILITY_LAYER_IDS 约定一致）。
+ * 图层登记后联动即生效；未登记的类别跳过。
+ * @returns {{highlightLayerOpacity: Array<[string, object]>}}
  */
 function getLinkedLayers() {
   const layers = []
   for (const code of CATEGORY_ORDER) {
-    const layer = getLayer(`category-${code}`)
+    const layer = getLayer(`facility-${code.toLowerCase()}`)
     if (layer) {
       layers.push([code, layer])
     }

@@ -1,5 +1,6 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
 import {
   ensureMap,
   zoomIn,
@@ -12,27 +13,77 @@ import {
   screenshot,
   toggleLayer,
   changeOpacity,
+  applyLayerState,
 } from '@/modules/map-base'
 import LayerTree from '@/components/LayerTree.vue'
 import MapLegend from '@/components/MapLegend.vue'
 import PanelShell from '@/components/PanelShell.vue'
-import { searchByAttr, flyToFeature } from '@/modules/query'
+import ChartPanel from '@/components/ChartPanel.vue'
+import { searchByAttr, flyToFeature, suggest, queryByClick, queryByGeometry, searchNearby, clearGeometry, EMPTY_RESULT_TEXT, EMPTY_NEARBY_TEXT } from '@/modules/query'
+import { loadFacilityLayers, getCachedFacilities } from '@/modules/query'
 import { assemblePanelRows } from '@/modules/query/detailPanel'
+import { useFilterStore } from '@/stores/filterStore'
+import { useMapStore } from '@/stores/mapStore'
+import { applyHeatmap, clearHeatmap, applyCluster, clearCluster, applyClassBreaks, clearClassBreaks, loadChartData, buildPieOption, buildBarOption, highlightCategory, locateDistrict } from '@/modules/theme-viz'
 import { runBuffer } from '@/modules/analysis/buffer'
 import { runServiceArea, renderServiceAreaLayer } from '@/modules/analysis/serviceArea'
 import { runAccessibility, renderAccessibilityLayer } from '@/modules/analysis/accessibility'
 import { clearAllAnalysisResults, addAnalysisResult } from '@/modules/analysis/resultManage'
 import { runExport } from '@/modules/report/export'
+import { fetchDict } from '@/api/meta'
 import { eventBus, EVENTS } from '@/core/eventBus'
+
+const filterStore = useFilterStore()
+const mapStore = useMapStore()
 
 // 当前左侧激活 Tab
 const activeTab = ref('layers') // 'layers' | 'query' | 'analysis' | 'report'
 
+// 字典（API-01，会话内一次；下拉数据源）
+const dict = ref({ categories: [], districts: [], streets: [] })
+
 // 设施检索状态
 const keyword = ref('')
 const selectedCategory = ref('')
+const selectedCategoryL2 = ref('')
+const selectedDistrict = ref('')
+const selectedStreet = ref('')
 const searchResults = ref([])
 const isSearching = ref(false)
+const resultTotal = ref(0)
+// 最后一次查询类型：attr / rect / nearby / clickSelect（决定空状态文案与列表展示）
+const lastQueryType = ref('attr')
+
+// 名称联想（FR-M2-05）
+const suggestList = ref([])
+const isSuggestOpen = ref(false)
+
+// 空间查询模式（地图点击分发）：null 点选查 / rect 框选 / nearby 周边
+const queryMode = ref(null)
+const nearbyRadius = ref(1000)
+const rectClicks = ref([])
+
+// 专题可视化模式：category / classBreaks / heatmap / cluster（M3，任务 T-045/046/047）
+const themeMode = ref('category')
+const classLevel = ref('street')
+const classMetric = ref('count')
+const facilityCounts = ref({})
+
+// 图层对比（FR-M3-06）
+const compareLayerA = ref('')
+const compareLayerB = ref('')
+const compareOpacity = ref(0.5)
+const isCompareOn = ref(false)
+
+// 图表数据（T-048，API-04 仅一次请求语义）
+const pieOption = ref(null)
+const barOption = ref(null)
+// 三区概略中心（演示定位用；区边界要素就位后可由后端/边界计算）
+const DISTRICT_CENTERS = {
+  '420111': { lon: 114.34, lat: 30.5 },
+  '420106': { lon: 114.31, lat: 30.55 },
+  '420105': { lon: 114.21, lat: 30.55 },
+}
 
 // 详情面板状态
 const detailVisible = ref(false)
@@ -51,18 +102,92 @@ const analysisMessage = ref('')
 // 统计报表状态
 const statRows = ref([])
 
-onMounted(() => {
-  ensureMap('map')
+// 中类候选项（随大类联动，来自 API-01 字典）
+const categoryL2Options = computed(() => {
+  const cat = dict.value.categories.find((item) => item.l1 === selectedCategory.value)
+  return cat ? cat.children : []
+})
 
-  // 监听要素选中事件，打开右侧属性面板
+// 街道候选项（随行政区联动）
+const streetOptions = computed(() =>
+  selectedDistrict.value
+    ? dict.value.streets.filter((street) => street.districtCode === selectedDistrict.value)
+    : dict.value.streets,
+)
+
+/** 组装面板装配所需的字典翻译表 */
+const panelDict = computed(() => {
+  const l1NameByCode = {}
+  const l2NameByCode = {}
+  for (const cat of dict.value.categories) {
+    l1NameByCode[cat.l1] = cat.l1Name
+    for (const child of cat.children || []) {
+      l2NameByCode[child.l2] = child.l2Name
+    }
+  }
+  return { l1NameByCode, l2NameByCode }
+})
+
+onMounted(async () => {
+  const map = ensureMap('map')
+
+  // 监听要素选中事件，打开右侧属性面板（载荷为完整设施对象）
   eventBus.on(EVENTS.FEATURE_SELECT, (feature) => {
-    if (feature) {
-      detailTitle.value = feature.name || '设施详情'
-      detailRows.value = assemblePanelRows(feature)
-      detailVisible.value = true
+    if (feature && feature.facCode) {
+      openDetailPanel(feature)
     }
   })
+
+  // theme:change → mapStore 图例模式桥接（R3 的 MapLegend 四模式消费 store 状态）
+  eventBus.on(EVENTS.THEME_CHANGE, ({ mode, params }) => {
+    if (mode === 'category') {
+      mapStore.setLegendMode('category')
+    } else if (mode === 'classBreaks') {
+      mapStore.setLegendMode('class', (params.legendItems || []).map((item) => item.rangeText))
+    } else if (mode === 'heatmap') {
+      mapStore.setLegendMode('heat')
+    } else if (mode === 'cluster') {
+      mapStore.setLegendMode('cluster')
+    }
+  })
+
+  // 地图点击分发：点选查 / 框选取角点 / 周边取中心
+  map.on('click', handleMapClick)
+
+  // 设施点数据层（R4 集成件）：全量拉取 + 五类分类符号图层 + 登记 facility-*
+  try {
+    const { counts } = await loadFacilityLayers()
+    facilityCounts.value = counts
+    applyLayerState()
+    ElMessage.success(`设施点加载完成：${Object.values(counts).reduce((sum, n) => sum + n, 0)} 条`)
+  } catch (err) {
+    console.error('设施点图层加载失败:', err)
+    ElMessage.error('设施图层加载失败，请检查地图服务')
+  }
+
+  // 字典（API-01）：下拉数据源；失败静默降级为静态大类选项
+  try {
+    dict.value = await fetchDict()
+  } catch (err) {
+    console.warn('字典加载失败，下拉退化为静态大类', err)
+  }
+
+  // 图表数据（T-048）：会话内仅请求一次
+  try {
+    const chartData = await loadChartData()
+    pieOption.value = buildPieOption(chartData.pie)
+    barOption.value = buildBarOption(chartData.bar)
+  } catch (err) {
+    console.error('统计数据加载失败:', err)
+  }
 })
+
+/** 打开属性面板（15 字段，字典译名） */
+function openDetailPanel(feature) {
+  detailTitle.value = feature.name || '设施详情'
+  detailRows.value = assemblePanelRows(feature, panelDict.value)
+  detailVisible.value = true
+}
 
 // 图层控制处理
 function handleLayerToggle({ layerId, visible }) {
@@ -73,30 +198,207 @@ function handleOpacityChange({ layerId, opacity }) {
   changeOpacity(layerId, opacity)
 }
 
-// 设施检索处理
+// 设施检索处理（FR-M2-01：条件写入 filterStore，由模块统一组装）
 async function handleSearch() {
+  filterStore.setFilter({
+    keyword: keyword.value,
+    categoryL1: selectedCategory.value,
+    categoryL2: selectedCategoryL2.value,
+    districtCode: selectedDistrict.value,
+    streetCode: selectedStreet.value,
+  })
   isSearching.value = true
+  lastQueryType.value = 'attr'
   try {
-    const res = await searchByAttr({
-      keyword: keyword.value,
-      categoryL1: selectedCategory.value || undefined,
-    })
+    const res = await searchByAttr()
     searchResults.value = res.list || []
+    resultTotal.value = res.total
   } catch (err) {
     console.error('检索失败:', err)
+    ElMessage.error('检索失败，请稍后重试')
   } finally {
     isSearching.value = false
   }
 }
 
-function handleSelectFeature(item) {
-  flyToFeature(item)
-  detailTitle.value = item.name
-  detailRows.value = assemblePanelRows(item)
-  detailVisible.value = true
+// 分页（FR-M2-01：page>=1，稳定排序）
+function handlePageChange(delta) {
+  const target = filterStore.page + delta
+  if (target < 1 || (resultTotal.value && target * filterStore.size > resultTotal.value)) {
+    return
+  }
+  filterStore.setPage(target)
+  handleSearch()
 }
 
-// 缓冲区分析运行
+// 名称联想（FR-M2-05：300ms 防抖在模块内，失败静默）
+async function handleSuggestInput() {
+  const { list } = await suggest(keyword.value)
+  suggestList.value = list
+  isSuggestOpen.value = list.length > 0
+}
+
+// 选中联想候选：zoom=16 定位；候选不在设施库时仅定位不弹面板（FR-M2-05 规则 4）
+function handleSelectSuggest(item) {
+  isSuggestOpen.value = false
+  flyToFeature({ lon: item.lon, lat: item.lat })
+}
+
+// 检索结果列表点击
+function handleSelectFeature(item) {
+  flyToFeature(item)
+  openDetailPanel(item)
+}
+
+// 地图点击分发（FR-M2-02/03/04）
+async function handleMapClick(event) {
+  const lon = event.latlng.lng
+  const lat = event.latlng.lat
+  try {
+    if (queryMode.value === 'rect') {
+      // 框选：两次点击取左上/右下构造矩形（相交查询，FR-M2-03）
+      rectClicks.value.push([lon, lat])
+      if (rectClicks.value.length < 2) {
+        ElMessage.info('已记录第一个角点，请点击对角')
+        return
+      }
+      const [[lonA, latA], [lonB, latB]] = rectClicks.value
+      const west = Math.min(lonA, lonB)
+      const east = Math.max(lonA, lonB)
+      const south = Math.min(latA, latB)
+      const north = Math.max(latA, latB)
+      queryMode.value = null
+      lastQueryType.value = 'rect'
+      const res = await queryByGeometry({
+        shape: 'rect',
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[west, north], [east, north], [east, south], [west, south], [west, north]]],
+        },
+      })
+      fillQueryResults(res)
+    } else if (queryMode.value === 'nearby') {
+      // 周边：点击取中心，半径 1km 默认（FR-M2-04）
+      queryMode.value = null
+      lastQueryType.value = 'nearby'
+      const res = await searchNearby({
+        lon,
+        lat,
+        radius: Number(nearbyRadius.value),
+        categoryL1: selectedCategory.value || 'ALL',
+      })
+      fillQueryResults(res)
+    } else {
+      // 点选查询（FR-M2-02）：0 静默；1 直开面板；≥2 列表选择
+      const res = await queryByClick({ lon, lat })
+      if (res.total >= 2) {
+        lastQueryType.value = 'clickSelect'
+        searchResults.value = res.list
+        resultTotal.value = res.total
+        activeTab.value = 'query'
+        ElMessage.info(`该位置有 ${res.total} 个设施，请在列表中选择`)
+      }
+    }
+  } catch (err) {
+    console.error('空间查询失败:', err)
+    ElMessage.error('查询失败：' + (err.message || '请稍后重试'))
+  }
+}
+
+/** 填充空间查询结果列表 */
+function fillQueryResults(res) {
+  searchResults.value = res.list
+  resultTotal.value = res.total
+  activeTab.value = 'query'
+}
+
+/** 清除空间查询绘制与结果（FR-M2-03 规则 4） */
+function handleClearQueryGeometry() {
+  queryMode.value = null
+  rectClicks.value = []
+  clearGeometry()
+}
+
+// 专题模式切换（FR-M3-01/02/03/04）
+function handleThemeChange(mode) {
+  themeMode.value = mode
+  try {
+    if (mode === 'category') {
+      clearHeatmap()
+      clearCluster()
+      clearClassBreaks()
+      eventBus.emit(EVENTS.THEME_CHANGE, { mode: 'category', params: {} })
+    } else if (mode === 'classBreaks') {
+      clearHeatmap()
+      clearCluster()
+      const facilities = getCachedFacilities() || []
+      // 分级设色由模块拉取 API-04 与边界要素；区间文本经 THEME_CHANGE 写入图例
+      applyClassBreaks({ level: classLevel.value, metric: classMetric.value })
+      if (facilities.length === 0) {
+        console.warn('设施点未加载，分级设色的统计面已渲染但点层数据缺失')
+      }
+    } else if (mode === 'heatmap') {
+      clearCluster()
+      clearClassBreaks()
+      const facilities = getCachedFacilities() || []
+      applyHeatmap(facilities, { categoryL1: selectedCategory.value || 'ALL' })
+    } else if (mode === 'cluster') {
+      clearHeatmap()
+      clearClassBreaks()
+      const facilities = getCachedFacilities() || []
+      applyCluster(facilities)
+    }
+  } catch (err) {
+    console.error('专题模式切换失败:', err)
+    ElMessage.error('专题切换失败：' + (err.message || '请稍后重试'))
+  }
+}
+
+// 图层对比（FR-M3-06）
+function handleEnterCompare() {
+  const layerIds = [compareLayerA.value, compareLayerB.value].filter(Boolean)
+  enterCompareSafe(layerIds)
+  isCompareOn.value = true
+}
+
+function enterCompareSafe(layerIds) {
+  // 复用 theme-viz 的对比编排（懒加载避免循环依赖）
+  import('@/modules/theme-viz').then(({ enterCompare }) => {
+    try {
+      enterCompare({ layerIds, opacity: Number(compareOpacity.value) })
+      ElMessage.success('已进入图层对比，退出时恢复原状态')
+    } catch (err) {
+      console.error('进入图层对比失败:', err)
+      ElMessage.error('进入对比失败：' + (err.message || '至少需要 2 个图层'))
+      isCompareOn.value = false
+    }
+  })
+}
+
+function handleExitCompare() {
+  import('@/modules/theme-viz').then(({ exitCompare }) => {
+    exitCompare()
+    isCompareOn.value = false
+    ElMessage.success('已退出图层对比')
+  })
+}
+
+// 图表点击联动（FR-M3-05）
+function handleChartClick(params) {
+  try {
+    if (params.seriesType === 'pie' && params.data && params.data.code) {
+      highlightCategory(params.data.code)
+    } else if (params.seriesType === 'bar' && params.data && params.data.code) {
+      const center = DISTRICT_CENTERS[params.data.code]
+      locateDistrict(params.data.code, center)
+    }
+  } catch (err) {
+    console.error('图表联动失败:', err)
+    ElMessage.error('联动失败：' + (err.message || '地图尚未就绪'))
+  }
+}
+
+// 空间分析运行（R5 的 T-049/050/051，保持原有装配）
 function handleRunBuffer() {
   analysisMessage.value = '正在计算缓冲区...'
   try {
@@ -252,33 +554,136 @@ async function handleExportReport(format) {
         </nav>
 
         <div class="tab-content">
-          <!-- 图层与图例面板 -->
+          <!-- 图层与图例面板 + 专题可视化（M3：FR-M3-01/02/03/04/06） -->
           <div v-show="activeTab === 'layers'" class="tab-pane">
             <LayerTree
               @layer-toggle="handleLayerToggle"
               @opacity-change="handleOpacityChange"
             />
             <hr class="divider" />
+
+            <h4 class="section-title">专题可视化</h4>
+            <div class="theme-actions">
+              <button
+                type="button"
+                class="btn"
+                :class="{ 'btn-primary': themeMode === 'category' }"
+                @click="handleThemeChange('category')"
+              >
+                分类符号
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :class="{ 'btn-primary': themeMode === 'classBreaks' }"
+                @click="handleThemeChange('classBreaks')"
+              >
+                分级设色
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :class="{ 'btn-primary': themeMode === 'heatmap' }"
+                @click="handleThemeChange('heatmap')"
+              >
+                热力图
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :class="{ 'btn-primary': themeMode === 'cluster' }"
+                @click="handleThemeChange('cluster')"
+              >
+                聚合图
+              </button>
+            </div>
+
+            <!-- 分级设色参数（FR-M3-02 输入：层级/指标） -->
+            <div v-if="themeMode === 'classBreaks'" class="form-row">
+              <label>层级:</label>
+              <select v-model="classLevel" class="select-field small" @change="handleThemeChange('classBreaks')">
+                <option value="street">街道级</option>
+                <option value="district">区级</option>
+              </select>
+              <label>指标:</label>
+              <select v-model="classMetric" class="select-field small" @change="handleThemeChange('classBreaks')">
+                <option value="count">设施数</option>
+                <option value="density">密度</option>
+                <option value="perCapita">每万人</option>
+              </select>
+            </div>
+
+            <!-- 图层叠加对比（FR-M3-06：2–3 层，退出恢复快照） -->
+            <h4 class="section-title">图层叠加对比</h4>
+            <div class="form-row">
+              <select v-model="compareLayerA" class="select-field small">
+                <option value="">选择图层 A</option>
+                <option v-for="id in mapStore.layersByGroup('facility')" :key="id.id" :value="id.id">{{ id.name }}</option>
+              </select>
+              <select v-model="compareLayerB" class="select-field small">
+                <option value="">选择图层 B</option>
+                <option v-for="id in mapStore.layersByGroup('facility')" :key="id.id" :value="id.id">{{ id.name }}</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>透明度:</label>
+              <input v-model.number="compareOpacity" type="range" min="0.1" max="0.9" step="0.1" class="opacity-slider" />
+              <span class="opacity-value">{{ compareOpacity.toFixed(1) }}</span>
+            </div>
+            <button v-if="!isCompareOn" type="button" class="btn btn-primary btn-block" :disabled="!compareLayerA || !compareLayerB" @click="handleEnterCompare">
+              进入对比
+            </button>
+            <button v-else type="button" class="btn btn-warning btn-block" @click="handleExitCompare">
+              退出对比（恢复原状态）
+            </button>
+
+            <hr class="divider" />
+            <h4 class="section-title">五类设施分布</h4>
+            <div v-for="code in Object.keys(facilityCounts)" :key="code" class="facility-count-row">
+              {{ code }}：{{ facilityCounts[code] }} 条
+            </div>
+            <hr class="divider" />
             <MapLegend />
           </div>
 
-          <!-- 设施检索面板 -->
+          <!-- 设施检索面板（FR-M2-01 组合筛选 / FR-M2-05 联想 / FR-M2-03 框选 / FR-M2-04 周边） -->
           <div v-show="activeTab === 'query'" class="tab-pane">
             <div class="query-form">
-              <input
-                v-model="keyword"
-                type="text"
-                placeholder="搜索设施名称/地址..."
-                class="input-field"
-                @keyup.enter="handleSearch"
-              />
-              <select v-model="selectedCategory" class="select-field">
-                <option value="">全部类别</option>
-                <option value="EDU">教育设施</option>
-                <option value="MED">医疗卫生</option>
-                <option value="CUL">文化体育</option>
-                <option value="WEL">社会福利</option>
-                <option value="COM">社区服务</option>
+              <div class="suggest-box">
+                <input
+                  v-model="keyword"
+                  type="text"
+                  placeholder="搜索设施名称（输入 2 字联想）..."
+                  class="input-field"
+                  @input="handleSuggestInput"
+                  @keyup.enter="handleSearch"
+                />
+                <ul v-if="isSuggestOpen" class="suggest-list">
+                  <li
+                    v-for="item in suggestList"
+                    :key="item.name"
+                    class="suggest-item"
+                    @click="handleSelectSuggest(item)"
+                  >
+                    {{ item.name }}（{{ item.district }}）
+                  </li>
+                </ul>
+              </div>
+              <select v-model="selectedCategory" class="select-field" @change="selectedCategoryL2 = ''">
+                <option value="">全部大类</option>
+                <option v-for="cat in dict.categories" :key="cat.l1" :value="cat.l1">{{ cat.l1Name }}</option>
+              </select>
+              <select v-model="selectedCategoryL2" class="select-field" :disabled="!selectedCategory">
+                <option value="">全部中类</option>
+                <option v-for="child in categoryL2Options" :key="child.l2" :value="child.l2">{{ child.l2Name }}</option>
+              </select>
+              <select v-model="selectedDistrict" class="select-field" @change="selectedStreet = ''">
+                <option value="">全部行政区</option>
+                <option v-for="dist in dict.districts" :key="dist.code" :value="dist.code">{{ dist.name }}</option>
+              </select>
+              <select v-model="selectedStreet" class="select-field" :disabled="!selectedDistrict">
+                <option value="">全部街道</option>
+                <option v-for="street in streetOptions" :key="street.code" :value="street.code">{{ street.name }}</option>
               </select>
               <button
                 type="button"
@@ -290,9 +695,34 @@ async function handleExportReport(format) {
               </button>
             </div>
 
+            <div class="spatial-actions">
+              <button
+                type="button"
+                class="btn"
+                :class="{ 'btn-primary': queryMode === 'rect' }"
+                @click="queryMode = 'rect'; rectClicks = []; ElMessage.info('框选模式：依次点击矩形两个对角')"
+              >
+                框选查询
+              </button>
+              <button
+                type="button"
+                class="btn"
+                :class="{ 'btn-primary': queryMode === 'nearby' }"
+                @click="queryMode = 'nearby'; ElMessage.info('周边模式：点击地图取中心')"
+              >
+                查附近
+              </button>
+              <select v-model.number="nearbyRadius" class="select-field small" :disabled="queryMode !== 'nearby'">
+                <option :value="1000">1 km</option>
+                <option :value="2000">2 km</option>
+                <option :value="5000">5 km</option>
+              </select>
+              <button type="button" class="btn btn-warning" @click="handleClearQueryGeometry">清除框选</button>
+            </div>
+
             <div class="result-list">
               <div v-if="searchResults.length === 0" class="empty-hint">
-                暂无检索结果，请输入关键词查询
+                {{ lastQueryType === 'nearby' ? EMPTY_NEARBY_TEXT : EMPTY_RESULT_TEXT }}
               </div>
               <div
                 v-for="item in searchResults"
@@ -300,9 +730,26 @@ async function handleExportReport(format) {
                 class="result-item"
                 @click="handleSelectFeature(item)"
               >
-                <div class="item-name">{{ item.name }}</div>
-                <div class="item-meta">{{ item.address || item.district || '武汉市' }}</div>
+                <div class="item-name">
+                  {{ item.name }}
+                  <span v-if="typeof item.distanceM === 'number'" class="item-distance">{{ item.distanceM }}m</span>
+                </div>
+                <div class="item-meta">{{ item.address || item.districtName || '武汉市' }}</div>
               </div>
+            </div>
+
+            <!-- 分页（FR-M2-01：稳定分页） -->
+            <div v-if="lastQueryType === 'attr' && resultTotal > 0" class="pager">
+              <button type="button" class="btn" :disabled="filterStore.page <= 1" @click="handlePageChange(-1)">上一页</button>
+              <span class="pager-info">第 {{ filterStore.page }} 页 / 共 {{ resultTotal }} 条</span>
+              <button
+                type="button"
+                class="btn"
+                :disabled="filterStore.page * filterStore.size >= resultTotal"
+                @click="handlePageChange(1)"
+              >
+                下一页
+              </button>
             </div>
           </div>
 
@@ -384,6 +831,23 @@ async function handleExportReport(format) {
       <main class="app-map-container">
         <div id="map" class="map-viewer"></div>
       </main>
+
+      <!-- 右侧统计图表区（FR-M3-05：饼图/柱状 + 点击联动，容器高度固定 220px） -->
+      <aside class="app-chart-panel">
+        <ChartPanel
+          v-if="pieOption"
+          title="五类设施占比"
+          :option="pieOption"
+          @chart-click="handleChartClick"
+        />
+        <ChartPanel
+          v-if="barOption"
+          title="三区设施总数"
+          :option="barOption"
+          @chart-click="handleChartClick"
+        />
+        <div v-if="!pieOption && !barOption" class="empty-hint">统计数据加载中…</div>
+      </aside>
 
       <!-- 属性面板 (固定 15 项字段) -->
       <PanelShell
@@ -589,6 +1053,90 @@ async function handleExportReport(format) {
 .map-viewer {
   width: 100%;
   height: 100%;
+}
+/* 右侧统计图表区（FR-M3-05） */
+.app-chart-panel {
+  width: 300px;
+  background: #f8fafc;
+  border-left: 1px solid #e2e8f0;
+  padding: 10px;
+  overflow-y: auto;
+  z-index: 500;
+}
+.theme-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.section-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #1e293b;
+}
+.facility-count-row {
+  font-size: 12px;
+  color: #64748b;
+  padding: 2px 0;
+}
+.spatial-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.suggest-box {
+  position: relative;
+}
+.suggest-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  z-index: 600;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+}
+.suggest-item {
+  padding: 6px 10px;
+  font-size: 13px;
+  color: #0f172a;
+  cursor: pointer;
+}
+.suggest-item:hover {
+  background: #eff6ff;
+}
+.item-distance {
+  font-size: 11px;
+  color: #2563eb;
+  margin-left: 6px;
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+.pager-info {
+  font-size: 12px;
+  color: #64748b;
+}
+.opacity-slider {
+  flex: 1;
+}
+.opacity-value {
+  width: 32px;
+  font-size: 12px;
+  color: #334155;
+  text-align: right;
 }
 .app-bottombar {
   height: 32px;
