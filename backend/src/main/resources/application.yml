@@ -27,14 +27,17 @@ igs:
   # 注意：不要走 IGServer 直连 /igs/rest/mrfws/execute/{flowNo}——该端点忽略 netClsUrl，硬编码示例网络“武汉道路网”。
   serviceName: 600366
   serviceArea:
-    flowNo: 600366
-    netClsUrl: gdbp://mapgislocal/wh_facility/fds/ROAD/ncls/ROAD_NET
-    # 中心点吸附容差（度）。$0.005° ≈ 550 m；过小会捕获不到中心点而返回空几何（→3002）。
+    # 几何由本机路网图计算（MapGIS ServiceAreaAnalysis 无 break values 入参，半径写死，见 docs/服务发布清单.md §10.8）。
+    # 路网图与 IGServer 网络类 ROAD_NET 同源（R2/T-017），OSMnx 导出，含 length / travel_time / LINESTRING 几何。
+    roadGraph: ./data/road/study_area_drive.graphml
+    # 中心点吸附容差（度）。$0.005° ≈ 550 m；过小会捕获不到中心点而返回空几何（→2002）。
     snapTolerance: 0.005
-    # 方案 A：工作流“权值范围”绑定的入参名，需与 Manager 工作流编辑器里的参数名一致。
-    # 留空则工作流使用固定范围。单位：M 米（权 LENGTH_M）/ KM 千米 / DEG 度。
-    rangeParam: distance
-    rangeUnit: M
+    # 通行代价：步行按速度折算时间；驾车优先用边的 travel_time，缺失时按 driveSpeedKmh 兜底。
+    walkSpeedKmh: 4.8
+    driveSpeedKmh: 30
+    # 等时区轮廓：路网带宽（米）与栅格边长（米）。
+    bufferM: 25
+    cellM: 20
     dataDir: ./data
     maxCenters: 200
 

@@ -70,3 +70,7 @@ Thumbs.db
 desktop.ini
 
 project/
+
+# IGServer 打开 .mut 时生成的 SQLite WAL
+data/tiles/*.mut-shm
+data/tiles/*.mut-wal

@@ -1,6 +1,5 @@
 package com.example.gis.service;
 
-import com.example.gis.client.ManagerClient;
 import com.example.gis.common.BizException;
 import com.example.gis.common.ErrorCode;
 import com.example.gis.dto.ServiceAreaReq;
@@ -39,14 +38,21 @@ import java.util.regex.Pattern;
 /**
  * API-05 网络服务区分析（SPEC/03-api-contract.md §7）。
  *
- * <p>调用链：请求 → 参数校验 → 24h 幂等缓存 → 设施中心点 → Manager 功能服务
- * （{@code /manager/workflow/execute}，即 T-021 的"服务区分析"工作流）
+ * <p>调用链：请求 → 参数校验 → 24h 幂等缓存 → 设施中心点吸附路网
+ * → 路网图多源 Dijkstra（{@link RoadGraph}）→ 等时区轮廓（{@link Isochrone}）
  * → 几何落库 → 覆盖率。
+ *
+ * <p>几何为什么不由 IGServer 功能服务返回：MapGIS 10.7 的
+ * {@code ServiceAreaAnalysis}（600366）只有 5 个入参，<b>没有 break values（权值范围）参数</b>，
+ * 半径写死在实现里（约 1.5 km），只能出一档面。
+ * 600312（资源分配）虽能按 {@code Limit}（单位：路网通行分钟）出范围，但只返回可达路段折线，
+ * 单源 15 分钟已需 15.9s，同样无法满足多设施 5/10/15 三档。
+ * 实测证据见 {@code docs/服务发布清单.md} §10.6–§10.8；T-021 的"网络分析功能服务"仍保持已发布可用。
  *
  * <p>硬性约束：
  * <ul>
- *   <li>MUST NOT 用缓冲区代替服务区 —— 几何全部来自 Manager 功能服务返回值；</li>
- *   <li>MUST NOT 返回空 geomWkt 却标记成功 —— ManagerClient 已在缺几何时抛 3002；</li>
+ *   <li>MUST NOT 用缓冲区代替服务区 —— 面由可达路网线段栅格化成形，不是以中心点为圆心的缓冲；</li>
+ *   <li>MUST NOT 返回空 geomWkt 却标记成功 —— 无可达路网时抛 3002；</li>
  *   <li>计算耗时 &gt; 55s → 4001。</li>
  * </ul>
  */
@@ -62,21 +68,14 @@ public class ServiceAreaService {
     private static final int CACHE_HOURS = 24;
     private static final int RATE_SCALE = 3;
 
-    /** 步行按 4.8 km/h 折算，驾车按 30 km/h 折算，用于把"分钟阈值"换成路网搜索半径（km）。 */
-    private static final double WALK_KM_PER_MIN = 0.08;
-    private static final double DRIVE_KM_PER_MIN = 0.50;
-    /** 1 度纬度对应的公里数，仅 {@code rangeUnit=DEG} 时使用。 */
-    private static final double KM_PER_DEGREE = 111.32;
+    /** 步行按 4.8 km/h 折算，用于把"分钟阈值"换成路网通行时间预算（秒）。 */
+    private static final double DEFAULT_WALK_SPEED_KMH = 4.8;
+    /** 驾车边缺 {@code travel_time} 时的兜底速度（km/h）。 */
+    private static final double DEFAULT_DRIVE_SPEED_KMH = 30.0;
+    private static final double METERS_PER_LAT_DEGREE = 110540.0;
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
-    private final ManagerClient managerClient;
-
-    @Value("${igs.serviceArea.flowNo:600366}")
-    private int flowNo;
-
-    @Value("${igs.serviceArea.netClsUrl:}")
-    private String netClsUrl;
 
     @Value("${igs.serviceArea.dataDir:./data}")
     private String dataDir;
@@ -91,23 +90,33 @@ public class ServiceAreaService {
     @Value("${igs.serviceArea.snapTolerance:0.005}")
     private double snapTolerance;
 
-    /**
-     * 方案 A：工作流“权值范围”绑定的入参名。与 Manager 工作流编辑器里的参数名保持一致。
-     * 留空表示工作流仍用固定范围（此前的状态）。
-     */
-    @Value("${igs.serviceArea.rangeParam:distance}")
-    private String rangeParam;
+    /** 路网图（OSMnx GraphML），与 IGServer 网络类 ROAD_NET 同源。 */
+    @Value("${igs.serviceArea.roadGraph:./data/road/study_area_drive.graphml}")
+    private String roadGraphPath;
 
-    /** 范围单位：{@code M} 米（ROAD_NET 的权 LENGTH_M 即为米）/ {@code KM} 千米 / {@code DEG} 度。 */
-    @Value("${igs.serviceArea.rangeUnit:M}")
-    private String rangeUnit;
+    @Value("${igs.serviceArea.walkSpeedKmh:4.8}")
+    private double walkSpeedKmh;
+
+    @Value("${igs.serviceArea.driveSpeedKmh:30}")
+    private double driveSpeedKmh;
+
+    /** 路网带宽（米）：等时区面沿路网两侧展开的宽度。 */
+    @Value("${igs.serviceArea.bufferM:25}")
+    private double bufferMeters;
+
+    /** 等时区栅格边长（米）。 */
+    @Value("${igs.serviceArea.cellM:20}")
+    private double cellMeters;
+
+    /** 路网图只加载一次：算术开销可忽略，解析 7 MB GraphML 才是主要成本。 */
+    private volatile RoadGraph roadGraph;
 
     /** 居住点，覆盖判定只需平面坐标 + 展示字段。 */
     public record Point(String code, String name, String streetCode, double lon, double lat) {
     }
 
     /** 设施中心点。 */
-    public record Facility(String code, double lon, double lat, Double capacity) {
+    public record Facility(String code, double lon, double lat) {
     }
 
     // ================================================================ 主流程
@@ -140,14 +149,24 @@ public class ServiceAreaService {
         long start = System.currentTimeMillis();
         String taskId = createTask(fingerprint);
         try {
-            String centerPoints = buildCenterPoints(facilities);
+            RoadGraph graph = graph();
+            boolean walk = !"DRIVE".equalsIgnoreCase(req.getTravelMode());
+            int[] sources = snapCenters(graph, facilities);
+            // 一次多源 Dijkstra 求出所有设施到各节点的最小通行代价（秒），再按阈值取可达边。
+            double[] dist = graph.shortestPaths(sources, walk ? walkSpeedKmh : 0, driveSpeedKmh);
             List<ServiceAreaResp.Area> areas = new ArrayList<>(thresholds.size());
             boolean[] covered = null;
             for (Integer threshold : thresholds) {
-                // nearDis 是“容差”（中心点吸附到路网的最大距离，单位度），不是服务区半径。
-                // 范围由 rangeParam 传入（方案 A：工作流“权值范围”已绑定该入参）。
-                String wkt = managerClient.runServiceArea(flowNo, netClsUrl, centerPoints,
-                        snapTolerance, rangeParam(threshold, req.getTravelMode()));
+                List<double[][]> lines = graph.reachedLines(dist, threshold * 60.0);
+                if (lines.isEmpty()) {
+                    log.warn("服务区无任何可达路网 threshold={} 设施={}", threshold, facilities.size());
+                    throw new BizException(ErrorCode.IGS_ERROR);
+                }
+                String wkt = Isochrone.wkt(lines, bufferMeters, cellMeters);
+                if (wkt == null) {
+                    log.warn("服务区轮廓为空 threshold={}", threshold);
+                    throw new BizException(ErrorCode.IGS_ERROR);
+                }
                 boolean[] flags = coverage(wkt, residents);
                 ServiceAreaResp.Area area = new ServiceAreaResp.Area();
                 area.setThreshold(threshold);
@@ -206,31 +225,51 @@ public class ServiceAreaService {
         return sorted;
     }
 
-    /**
-     * 分钟阈值 → 路网搜索半径（km）。
-     *
-     * <p>步行按 4.8 km/h、驾车按 30 km/h 折算。
-     */
-    static double radiusKm(int minutes, String travelMode) {
-        double speed = "DRIVE".equalsIgnoreCase(travelMode) ? DRIVE_KM_PER_MIN : WALK_KM_PER_MIN;
-        return BigDecimal.valueOf(minutes * speed).setScale(3, RoundingMode.HALF_UP).doubleValue();
+    /** 惰性加载路网图；文件缺失按“路网未就绪”抛 2002。 */
+    private RoadGraph graph() {
+        RoadGraph cached = roadGraph;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (roadGraph == null) {
+                Path path = Path.of(roadGraphPath);
+                if (!Files.isRegularFile(path)) {
+                    // 按 04-architecture §6 后端工作目录为 backend/，而路网图在仓库根 data/ 下
+                    Path relativeToParent = Path.of("..").resolve(Path.of(roadGraphPath));
+                    if (Files.isRegularFile(relativeToParent)) {
+                        path = relativeToParent;
+                    } else {
+                        log.warn("路网图不存在 path={}", path.toAbsolutePath());
+                        throw new BizException(ErrorCode.DATA_NOT_READY);
+                    }
+                }
+                try {
+                    roadGraph = RoadGraph.load(path);
+                } catch (Exception e) {
+                    log.warn("路网图加载失败 path={}: {}", path, e.getMessage());
+                    throw new BizException(ErrorCode.DATA_NOT_READY, e);
+                }
+            }
+            return roadGraph;
+        }
     }
 
-    /**
-     * 把阈值换成工作流“权值范围”入参，按 {@code rangeUnit} 输出。
-     *
-     * <p>ROAD_NET 的权是 {@code ROAD.LENGTH_M}（米），因此默认单位 M：
-     * 步行 5 分钟 ≈ 0.4 km → 400。
-     */
-    static String rangeValue(int minutes, String travelMode, String rangeUnit) {
-        double km = radiusKm(minutes, travelMode);
-        String unit = rangeUnit == null ? "M" : rangeUnit.trim().toUpperCase();
-        return switch (unit) {
-            case "KM" -> BigDecimal.valueOf(km).stripTrailingZeros().toPlainString();
-            case "DEG" -> BigDecimal.valueOf(km / KM_PER_DEGREE)
-                    .setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
-            default -> String.valueOf(Math.round(km * 1000));
-        };
+    /** 设施中心点吸附到最近路网节点；全部捕获不到时按“路网未就绪”处理。 */
+    private int[] snapCenters(RoadGraph graph, List<Facility> facilities) {
+        double maxMeters = Math.max(1, snapTolerance * METERS_PER_LAT_DEGREE);
+        List<Integer> snapped = new ArrayList<>(facilities.size());
+        for (Facility facility : facilities) {
+            int node = graph.nearestNode(facility.lon(), facility.lat(), maxMeters);
+            if (node >= 0) {
+                snapped.add(node);
+            }
+        }
+        if (snapped.isEmpty()) {
+            log.warn("服务区设施全部未吸附到路网 设施={} 容差={}m", facilities.size(), maxMeters);
+            throw new BizException(ErrorCode.DATA_NOT_READY);
+        }
+        return snapped.stream().mapToInt(Integer::intValue).toArray();
     }
 
     /**
@@ -352,29 +391,6 @@ public class ServiceAreaService {
         return result;
     }
 
-    static String buildCenterPoints(List<Facility> facilities) {
-        StringBuilder sb = new StringBuilder("[");
-        for (int i = 0; i < facilities.size(); i++) {
-            Facility facility = facilities.get(i);
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append("{\"x\":").append(facility.lon())
-                    .append(",\"y\":").append(facility.lat())
-                    .append(",\"capacity\":").append(facility.capacity() == null ? 1 : facility.capacity())
-                    .append('}');
-        }
-        return sb.append(']').toString();
-    }
-
-    /** 单阈值对应的额外入参；{@code rangeParam} 未配置时返回空 Map（工作流仍用固定范围）。 */
-    private Map<String, String> rangeParam(int minutes, String travelMode) {
-        if (rangeParam == null || rangeParam.isBlank()) {
-            return Map.of();
-        }
-        return Map.of(rangeParam.trim(), rangeValue(minutes, travelMode, rangeUnit));
-    }
-
     // ================================================================ 校验
 
     private String requireCategory(String categoryL2) {
@@ -488,7 +504,6 @@ public class ServiceAreaService {
             int iDistrict = required(header, "DISTRICT_CODE");
             int iLon = required(header, "LON");
             int iLat = required(header, "LAT");
-            Integer iCapacity = header.get("CAPACITY");
 
             String line;
             while ((line = reader.readLine()) != null && facilities.size() < maxCenters) {
@@ -508,9 +523,7 @@ public class ServiceAreaService {
                 facilities.add(new Facility(
                         cells.get(iCode).trim(),
                         parseDouble(cells.get(iLon)),
-                        parseDouble(cells.get(iLat)),
-                        iCapacity != null && cells.size() > iCapacity
-                                ? parseNullableDouble(cells.get(iCapacity)) : null));
+                        parseDouble(cells.get(iLat))));
             }
         } catch (IOException e) {
             throw new BizException(ErrorCode.DATA_NOT_READY, e);
@@ -525,6 +538,7 @@ public class ServiceAreaService {
             Map<String, Integer> header = readHeader(reader);
             int iCode = required(header, "RES_CODE");
             int iName = required(header, "RES_NAME");
+            int iDistrict = required(header, "DISTRICT_CODE");
             int iStreet = required(header, "STREET_CODE");
             int iLon = required(header, "LON");
             int iLat = required(header, "LAT");
@@ -538,8 +552,7 @@ public class ServiceAreaService {
                 if (cells.size() <= iLat) {
                     continue;
                 }
-                if (districtCode != null && cells.size() > 2
-                        && !districtCode.equals(cells.get(2).trim())) {
+                if (districtCode != null && !districtCode.equals(cells.get(iDistrict).trim())) {
                     continue;
                 }
                 points.add(new Point(
@@ -699,17 +712,6 @@ public class ServiceAreaService {
             return Double.parseDouble(value.trim());
         } catch (NumberFormatException e) {
             return 0;
-        }
-    }
-
-    private static Double parseNullableDouble(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return Double.parseDouble(value.trim());
-        } catch (NumberFormatException e) {
-            return null;
         }
     }
 

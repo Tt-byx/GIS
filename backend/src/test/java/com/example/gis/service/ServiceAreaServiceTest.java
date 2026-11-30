@@ -2,7 +2,6 @@ package com.example.gis.service;
 
 import com.example.gis.common.BizException;
 import com.example.gis.common.ErrorCode;
-import com.example.gis.service.ServiceAreaService.Facility;
 import com.example.gis.service.ServiceAreaService.Point;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -71,50 +70,6 @@ class ServiceAreaServiceTest {
                     .isInstanceOf(BizException.class)
                     .satisfies(e -> assertThat(((BizException) e).getErrorCode())
                             .isEqualTo(ErrorCode.OUT_OF_RANGE));
-        }
-    }
-
-    // ============================================================ 半径换算
-
-    @Nested
-    @DisplayName("radiusKm")
-    class RadiusKm {
-
-        @Test
-        @DisplayName("WALK 15 分钟 → 1.2 km")
-        void shouldConvertWalk() {
-            assertThat(ServiceAreaService.radiusKm(15, "WALK")).isEqualTo(1.2);
-        }
-
-        @Test
-        @DisplayName("DRIVE 10 分钟 → 5.0 km")
-        void shouldConvertDrive() {
-            assertThat(ServiceAreaService.radiusKm(10, "DRIVE")).isEqualTo(5.0);
-        }
-    }
-
-    // ============================================================ 权值范围入参
-
-    @Nested
-    @DisplayName("rangeValue")
-    class RangeValue {
-
-        @Test
-        @DisplayName("默认米：步行 5 分钟 0.4 km → 400")
-        void shouldRenderMeters() {
-            assertThat(ServiceAreaService.rangeValue(5, "WALK", "M")).isEqualTo("400");
-        }
-
-        @Test
-        @DisplayName("驾车 15 分钟 7.5 km → 7500 米")
-        void shouldRenderDriveMeters() {
-            assertThat(ServiceAreaService.rangeValue(15, "DRIVE", "M")).isEqualTo("7500");
-        }
-
-        @Test
-        @DisplayName("千米：步行 10 分钟 0.8 km → 0.8")
-        void shouldRenderKilometers() {
-            assertThat(ServiceAreaService.rangeValue(10, "WALK", "KM")).isEqualTo("0.8");
         }
     }
 
@@ -241,19 +196,5 @@ class ServiceAreaServiceTest {
         var list = ServiceAreaService.uncoveredList(points, new boolean[]{false}, Map.of());
 
         assertThat(list.get(0).getStreetName()).isEqualTo("420107001");
-    }
-
-    // ============================================================ 中心点拼装
-
-    @Test
-    @DisplayName("buildCenterPoints 输出 IGServer 需要的 x/y/capacity 结构，空容量按 1")
-    void shouldBuildCenterPointsJson() {
-        String json = ServiceAreaService.buildCenterPoints(List.of(
-                new Facility("F1", 114.28, 30.57, 300.0),
-                new Facility("F2", 114.29, 30.58, null)));
-
-        assertThat(json).isEqualTo(
-                "[{\"x\":114.28,\"y\":30.57,\"capacity\":300.0},"
-                        + "{\"x\":114.29,\"y\":30.58,\"capacity\":1.0}]");
     }
 }

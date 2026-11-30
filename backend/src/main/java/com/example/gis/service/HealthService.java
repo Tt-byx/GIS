@@ -40,7 +40,7 @@ public class HealthService {
     public HealthResponse check() {
         String mysql = checkMysql();
         String igs = igsClient.checkMapService();
-        String odMatrix = Files.isRegularFile(Path.of(odMatrixPath)) ? "LOADED" : "MISSING";
+        String odMatrix = odMatrixStatus();
 
         HealthResponse.Components components = new HealthResponse.Components();
         components.setMysql(mysql);
@@ -68,5 +68,17 @@ public class HealthService {
             log.warn("数据库健康检查失败: {}", e.getMessage());
             return "DOWN";
         }
+    }
+
+    /** OD 矩阵只判断文件是否存在；工作目录可能是 backend/，因此按仓库根再探一次。 */
+    private String odMatrixStatus() {
+        Path path = Path.of(odMatrixPath);
+        if (!Files.isRegularFile(path)) {
+            Path relativeToParent = Path.of("..").resolve(path);
+            if (Files.isRegularFile(relativeToParent)) {
+                return "LOADED";
+            }
+        }
+        return Files.isRegularFile(path) ? "LOADED" : "MISSING";
     }
 }
