@@ -30,7 +30,7 @@ export function formatNumber2(val) {
  * @param {object} [options]
  * @returns {Array<object>} 规范化行数组
  */
-export function buildDistrictTableRows(rawList = [], options = {}) {
+export function buildDistrictTableRows(rawList = [], _options = {}) {
   return rawList.map((item) => {
     const unitCode = item.unitCode || item.code || ''
     const unitName = item.unitName || item.name || '—'

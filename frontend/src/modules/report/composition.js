@@ -54,7 +54,6 @@ export function buildCompositionPieOption({ data = [], basis = 'count' } = {}) {
 export function buildCompositionStackedBarOption({
   districts = ['青山区', '武昌区', '洪山区'],
   data = [],
-  basis = 'count',
 } = {}) {
   const series = CATEGORY_ORDER.map((code) => {
     const meta = CATEGORY_SYMBOLS[code] || {}

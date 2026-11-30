@@ -6,7 +6,7 @@
  */
 import { getMap, isMapReady } from '@/core/mapInstance'
 import { eventBus, EVENTS } from '@/core/eventBus'
-import { IGS_BASE, MAP_DOC_NAME, TILE_SERVICE_NAME, MIN_ZOOM, MAX_ZOOM } from '@/config'
+import { IGS_BASE, TILE_SERVICE_NAME, MIN_ZOOM, MAX_ZOOM } from '@/config'
 import http from '@/api/http'
 import { useMapStore } from '@/stores/mapStore'
 

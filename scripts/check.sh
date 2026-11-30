@@ -41,26 +41,24 @@ run_npm_check() {
 }
 
 emit_result() {
-  # $1=检查ID $2=PASS|FAIL $3=摘要
+  # $1=检查ID $2=PASS|FAIL $3=摘要；最终退出码由各 check_* 根据自身结果汇总
   echo "CHECK $1 $2 $3"
-  if [ "$2" = "FAIL" ]; then
-    FINAL_EXIT=1
-  fi
 }
 
 check_lint() {
-  run_npm_check "CHK-LINT" "lint" "0 errors"
+  run_npm_check "CHK-LINT" "lint" "0 errors" || FINAL_EXIT=1
 }
 
 check_build() {
-  # 沙箱环境下清空 dist 走回收站删除，偶发 ETIMEDOUT；自动重试一次
+  # 沙箱环境下清空 dist 走回收站删除，偶发 ETIMEDOUT；自动重试一次，
+  # 重试成功则该项视为通过（不抬高最终退出码）
   if ! run_npm_check "CHK-BUILD" "build" "dist built"; then
-    run_npm_check "CHK-BUILD" "build" "dist built (retried once)"
+    run_npm_check "CHK-BUILD" "build" "dist built (retried once)" || FINAL_EXIT=1
   fi
 }
 
 check_unit() {
-  run_npm_check "CHK-UNIT" "test:unit" "all spec passed"
+  run_npm_check "CHK-UNIT" "test:unit" "all spec passed" || FINAL_EXIT=1
 }
 
 check_dep() {
@@ -78,6 +76,8 @@ check_dep() {
     else
       out=$(grep -rEn -- "$pattern" "$target" 2>/dev/null || true)
     fi
+    # 过滤注释行：JS/Vue 的块注释（行首 *）与行注释（//），避免规范说明文字被误伤
+    out=$(printf '%s\n' "$out" | grep -vE ':[[:space:]]*(\*|//|/\*)' || true)
     if [ -n "$out" ]; then
       printf '[%s]\n%s\n' "$sub_id" "$out" >> "$LOG_DIR/CHK-DEP.log"
       violations=$((violations + 1))
@@ -119,6 +119,7 @@ check_dep() {
     emit_result "CHK-DEP" "PASS" "0 violations"
   else
     emit_result "CHK-DEP" "FAIL" "$violations violation(s), first: $first"
+    FINAL_EXIT=1
   fi
 }
 

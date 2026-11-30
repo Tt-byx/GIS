@@ -14,8 +14,6 @@ vi.mock('@/api/analysis', () => ({
 
 import {
   runServiceArea,
-  calculateCircularity,
-  isNonCircular,
   renderServiceAreaLayer,
 } from '../serviceArea'
 

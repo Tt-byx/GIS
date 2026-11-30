@@ -47,7 +47,6 @@ export async function runAccessibility({
   categoryL2 = 'CHC',
   thresholdMinutes = 15,
   decay = 'GAUSSIAN',
-  capacityField = 'CAPACITY',
   districtCode,
 } = {}) {
   // 校验阈值是否合法（DoD 3）

@@ -6,7 +6,6 @@ import { describe, it, expect } from 'vitest'
 import {
   buildCoverageReport,
   CATEGORY_THRESHOLD_RULES,
-  formatCoverageRate,
 } from '../coverage'
 
 describe('FR-M4-05 覆盖率统计', () => {
