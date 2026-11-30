@@ -160,40 +160,64 @@ public class IgsClient {
     // ============================================================== 要素查询
 
     /**
-     * ArcGIS REST Feature Server 风格要素查询。
-     * IGServer 的 ArcGISRestFeatureServer 端点遵循 Esri 规范：
-     *   GET /FeatureServer/{layerId}/query?where=&outFields=&returnGeometry=&f=json
+     * 要素图层的 query 端点。
+     * IGServer 遵循 Esri REST 规范，服务挂载在 {@code /igs/rest/services/{doc}/FeatureServer/{layerId}}，
+     * 与前端 Zondy {@code FeatureServer} 使用同一路径（frontend/src/core/serviceFactory.js）。
      *
-     * 注意：IGServer 6163 的 Feature Server 实际挂载路径经 Manager 发布后确定。
-     * 当前默认路径为 /igs/rest/arcgis/rest/services/{mapDoc}/FeatureServer/{layerId}，
-     * 若 Manager 显示不同路径，只需在此方法内调整 basePath 或通过配置注入。
+     * <p>历史坑：曾误用 {@code /igs/rest/mrcs/docs/{doc}/wh_facility/{id}/query}，
+     * 该路径不存在；{@code MapServer/{id}/query} 虽返回 200 但正文报「参数名: key」，
+     * 说明要素查询子资源只在 FeatureServer 下开放（见 docs/服务发布清单.md §2.2）。
+     */
+    private String featureLayerPath(String layerId) {
+        return baseUrl + "/igs/rest/services/" + mapDoc + "/FeatureServer/" + layerId;
+    }
+
+    /**
+     * ArcGIS REST Feature Server 风格要素查询（无排序）。
      *
-     * @param layerId 图层索引（SPEC §11.2：LAYER_FACILITY=0, DISTRICT=1, STREET=2, RESIDENTIAL=3）
-     * @param where   SQL WHERE 片段；空字符串表示无条件
+     * @param layerId   图层索引（SPEC §11.2：LAYER_FACILITY=0, DISTRICT=1, STREET=2, RESIDENTIAL=3）
+     * @param where     SQL WHERE 片段；空字符串表示无条件
      * @param outFields 逗号分隔的输出字段名；"*" 表示全部
-     * @param page    页码（从 1 开始）
-     * @param pageSize 每页条数
-     * @return 查询结果 JSON Map，含 features / total / exceededTransferLimit
+     * @param page      页码（从 1 开始）
+     * @param pageSize  每页条数
+     * @return 查询结果 JSON Map，含 features / exceededTransferLimit
      */
     public Map<String, Object> queryFeatures(String layerId, String where, String outFields,
                                              int page, int pageSize) {
-        // 先试标准 ArcGIS REST 路径，若后续发现 IGServer 实际路径不同需在此调整
-        String layerPath = baseUrl + "/igs/rest/mrcs/docs/" + mapDoc
-                + "/wh_facility/" + layerId + "/query";
+        return queryFeatures(layerId, where, outFields, null, page, pageSize);
+    }
 
-        int offset = (page - 1) * pageSize;
+    /**
+     * 带排序的要素查询。排序是稳定分页的前提（契约 §4 规则 3：facCode ASC）。
+     *
+     * <p>分页参数同时下发 {@code resultOffset}（Esri 标准）与 {@code skipCount}
+     * （IGServer 兼容别名），二者语义相同；只发其中一个在部分版本上会被忽略。
+     *
+     * @param orderBy 形如 {@code FAC_CODE ASC}；为空则不排序
+     */
+    public Map<String, Object> queryFeatures(String layerId, String where, String outFields,
+                                             String orderBy, int page, int pageSize) {
+        String layerPath = featureLayerPath(layerId) + "/query";
+
+        int offset = Math.max(0, (page - 1) * pageSize);
         String whereClause = (where == null || where.isBlank()) ? "1=1" : where;
 
-        String url = layerPath
-                + "?where=" + urlEncode(whereClause)
-                + "&outFields=" + urlEncode(outFields == null || outFields.isBlank() ? "*" : outFields)
-                + "&returnGeometry=true"
-                + "&skipCount=" + offset
-                + "&resultRecordCount=" + pageSize
-                + "&f=json";
+        StringBuilder url = new StringBuilder(layerPath)
+                .append("?where=").append(urlEncode(whereClause))
+                .append("&outFields=").append(urlEncode(outFields == null || outFields.isBlank() ? "*" : outFields))
+                .append("&returnGeometry=true")
+                .append("&resultOffset=").append(offset)
+                .append("&skipCount=").append(offset)
+                .append("&resultRecordCount=").append(pageSize);
+        if (orderBy != null && !orderBy.isBlank()) {
+            url.append("&orderByFields=").append(urlEncode(orderBy));
+        }
+        url.append("&f=json");
+
+        String urlString = url.toString();
 
         try {
-            String body = getBodyWithRetry(url);
+            String body = getBodyWithRetry(urlString);
             if (body == null || body.isBlank()) throw new BizException(ErrorCode.IGS_ERROR);
             JsonNode root = mapper.readTree(body);
 
@@ -219,6 +243,90 @@ public class IgsClient {
             log.warn("queryFeatures 响应不是合法 JSON");
             throw new BizException(ErrorCode.IGS_ERROR);
         }
+    }
+
+    // ============================================================== 属性分页查询（API-02）
+
+    /** 一页要素属性 + 满足条件的总数。 */
+    public record FeaturePage(int total, List<Map<String, Object>> rows) {
+    }
+
+    /**
+     * 统计满足条件的要素总数（{@code returnCountOnly=true}）。
+     *
+     * <p>不能拿当前页条数当 total（A-07），也不能靠 {@code exceededTransferLimit}
+     * 推算总数——IGServer 在总数不超过分页上限时并不返回该字段。
+     */
+    public int queryCount(String layerId, String where) {
+        String whereClause = (where == null || where.isBlank()) ? "1=1" : where;
+        String url = featureLayerPath(layerId) + "/query"
+                + "?where=" + urlEncode(whereClause)
+                + "&returnCountOnly=true"
+                + "&f=json";
+        try {
+            String body = getBodyWithRetry(url);
+            if (body == null || body.isBlank()) throw new BizException(ErrorCode.IGS_ERROR);
+            JsonNode root = mapper.readTree(body);
+            if (root.has("error")) {
+                log.warn("queryCount IGServer 业务错误 layerId={}", layerId);
+                throw new BizException(ErrorCode.IGS_ERROR);
+            }
+            if (root.has("count")) {
+                return root.path("count").asInt(0);
+            }
+            // 少数版本不支持 returnCountOnly，会原样返回 features，退化为按长度计数
+            JsonNode features = root.path("features");
+            if (features.isArray()) {
+                return features.size();
+            }
+            throw new BizException(ErrorCode.IGS_ERROR);
+        } catch (ResourceAccessException e) {
+            log.warn("queryCount 不可达 layerId={}", layerId);
+            throw new BizException(ErrorCode.IGS_UNAVAILABLE);
+        } catch (RestClientResponseException e) {
+            log.warn("queryCount 非 2xx status={} layerId={}", e.getStatusCode().value(), layerId);
+            if (e.getStatusCode().isSameCodeAs(HttpStatusCode.valueOf(404))) {
+                throw new BizException(ErrorCode.DATA_NOT_READY);
+            }
+            throw new BizException(ErrorCode.IGS_ERROR);
+        } catch (JsonProcessingException e) {
+            log.warn("queryCount 响应不是合法 JSON");
+            throw new BizException(ErrorCode.IGS_ERROR);
+        }
+    }
+
+    /**
+     * 取一页要素属性（不含几何），属性键统一转成大写，
+     * 抵消不同发布版本对字段名大小写的处理差异（{@code FAC_CODE} / {@code fac_code}）。
+     *
+     * @param outFields 输出字段白名单，MUST 显式列举，禁止 {@code "*"}——否则 FID 等内部字段会外泄（A-05）
+     */
+    public FeaturePage queryFeaturePage(String layerId, String where, String outFields,
+                                        String orderBy, int page, int pageSize) {
+        int total = queryCount(layerId, where);
+        if (total == 0) {
+            return new FeaturePage(0, List.of());
+        }
+
+        Map<String, Object> body = queryFeatures(layerId, where, outFields, orderBy, page, pageSize);
+        Object featuresNode = body.get("features");
+        if (!(featuresNode instanceof List<?> features) || features.isEmpty()) {
+            return new FeaturePage(total, List.of());
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>(features.size());
+        for (Object item : features) {
+            if (!(item instanceof Map<?, ?> feature)) continue;
+            Object attributes = feature.get("attributes");
+            if (!(attributes instanceof Map<?, ?> attrs)) continue;
+            Map<String, Object> upper = new java.util.LinkedHashMap<>(attrs.size() * 2);
+            for (Map.Entry<?, ?> entry : attrs.entrySet()) {
+                if (entry.getKey() == null) continue;
+                upper.put(String.valueOf(entry.getKey()).toUpperCase(java.util.Locale.ROOT), entry.getValue());
+            }
+            rows.add(upper);
+        }
+        return new FeaturePage(total, rows);
     }
 
     // ============================================================== 网络分析（已迁出至 ManagerClient）
