@@ -66,7 +66,7 @@ describe('FR-M2-02 点选查询', () => {
     vi.restoreAllMocks()
   })
 
-  it('AC-M2-02-1：命中 1 个要素时广播 feature:select，属性面板随事件打开', async () => {
+  it('AC-M2-02-1：命中 1 个要素时广播 feature:select（完整设施载荷），属性面板随事件打开', async () => {
     setupServerReturn([makeGdbFeature('420111-MED-CHS-0007', '关山街社区卫生服务中心')])
     const selectSpy = vi.fn()
     eventBus.on(EVENTS.FEATURE_SELECT, selectSpy)
@@ -76,7 +76,9 @@ describe('FR-M2-02 点选查询', () => {
     expect(result.total).toBe(1)
     expect(result.list[0].facCode).toBe('420111-MED-CHS-0007')
     expect(selectSpy).toHaveBeenCalledTimes(1)
-    expect(selectSpy).toHaveBeenCalledWith({ facCode: '420111-MED-CHS-0007' })
+    // 载荷为完整设施对象（15 字段装配的输入），非仅有 facCode
+    const [payload] = selectSpy.mock.calls[0]
+    expect(payload).toEqual(expect.objectContaining({ facCode: '420111-MED-CHS-0007', name: '关山街社区卫生服务中心' }))
     eventBus.off(EVENTS.FEATURE_SELECT, selectSpy)
   })
 

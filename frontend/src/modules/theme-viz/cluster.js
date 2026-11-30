@@ -14,12 +14,16 @@ import { getMap } from '@/core/mapInstance'
 import { registerLayer, removeFromMap, hasLayer, getLayer } from '@/core/layerRegistry'
 import { eventBus, EVENTS } from '@/core/eventBus'
 import { CLUSTER_ZOOM_THRESHOLD } from '@/config'
+import { CATEGORY_ORDER } from '@/config/symbols'
 
 /** 聚合图层登记 id */
 export const CLUSTER_LAYER_ID = 'theme-cluster'
 
-/** 设施点图层的登记 id（由 R3 的 initMap/T-042 登记后生效） */
-export const FACILITY_LAYER_ID = 'facility-points'
+/**
+ * 设施点图层的登记 id 约定：与 R3 图层树/mapStore 一致的五类独立层
+ * （facility-edu / facility-med / ...）。
+ */
+export const FACILITY_LAYER_IDS = CATEGORY_ORDER.map((code) => `facility-${code.toLowerCase()}`)
 
 /** 聚合半径取值范围（FR-M3-04 输入：40–120 px，默认 60） */
 const CLUSTER_RADIUS_MIN = 40
@@ -43,27 +47,42 @@ export function normalizeClusterOptions(options = {}) {
 }
 
 /**
- * 隐藏/显示原设施点图层（FR-M3-04 规则 4 的防重影开关）。
- * 设施点层未登记（R3 尚未加载）时静默跳过，聚合层自身仍可工作。
+ * 隐藏/恢复全部原设施点图层（FR-M3-04 规则 4 的防重影开关）。
+ * 设施层未登记（R3 尚未加载）的类别静默跳过，聚合层自身仍可工作；
+ * 记录各层隐藏前的在图状态，关闭聚合时精确恢复（非"全显示"重置）。
  * @param {object} map Leaflet 地图
  * @param {boolean} shouldHide true=隐藏（聚合开启），false=恢复
- * @returns {boolean} 是否实际操作了设施点层
+ * @returns {boolean} 是否实际操作了至少一个设施层
  */
 export function toggleFacilityLayer(map, shouldHide) {
-  if (!hasLayer(FACILITY_LAYER_ID)) {
-    return false
+  let touched = false
+  for (const layerId of FACILITY_LAYER_IDS) {
+    if (!hasLayer(layerId)) {
+      continue
+    }
+    const layer = getLayer(layerId)
+    if (shouldHide) {
+      if (map.hasLayer(layer)) {
+        facilityLayerOnMapState.set(layerId, true)
+        map.removeLayer(layer)
+        touched = true
+      } else {
+        facilityLayerOnMapState.set(layerId, false)
+      }
+    } else {
+      const wasOnMap = facilityLayerOnMapState.get(layerId) !== false
+      if (wasOnMap && !map.hasLayer(layer)) {
+        layer.addTo(map)
+        touched = true
+      }
+      facilityLayerOnMapState.delete(layerId)
+    }
   }
-  const layer = getLayer(FACILITY_LAYER_ID)
-  if (shouldHide && map.hasLayer(layer)) {
-    map.removeLayer(layer)
-    return true
-  }
-  if (!shouldHide && !map.hasLayer(layer)) {
-    layer.addTo(map)
-    return true
-  }
-  return false
+  return touched
 }
+
+/** @type {Map<string, boolean>} 聚合开启前各设施层的在图状态（用于精确恢复） */
+const facilityLayerOnMapState = new Map()
 
 /**
  * 创建聚合图层实例（经插件自带的 CustomMarkerClusterGroup）。

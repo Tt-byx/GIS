@@ -14,7 +14,7 @@ import { getMap } from '@/core/mapInstance'
 import { registerLayer, removeFromMap } from '@/core/layerRegistry'
 import { eventBus, EVENTS } from '@/core/eventBus'
 import { LAYERS } from '@/config'
-import { CATEGORY_SYMBOLS, CATEGORY_ORDER, CLASS_BREAK_COLORS } from '@/config/symbols'
+import { CATEGORY_SYMBOLS, CATEGORY_ORDER, CLASS_BREAK_COLORS, shapeToHtml } from '@/config/symbols'
 import { calcClassBreaks, levelOf, CLASS_BREAK_LEVELS } from './classBreaks'
 
 /** 分类符号图层登记 id */
@@ -39,31 +39,6 @@ export function buildCategoryLegend() {
     label: CATEGORY_SYMBOLS[code].l1Name,
     shape: CATEGORY_SYMBOLS[code].shape,
   }))
-}
-
-/**
- * 按 02 §5 字典颜色生成设施点符号的 DOM 片段（形状互不相同，FR-M3-01 规则 2）。
- * 视觉定稿归 R3（T-008 symbols.js 完整版），本实现保证"颜色+形状"双通道可辨识。
- * @param {string} shape 形状标识（circle/square/triangle/diamond/pentagon）
- * @param {string} color 颜色 #RRGGBB
- * @returns {string} divIcon 的 html
- */
-export function shapeToHtml(shape, color) {
-  const base = 'display:inline-block;width:14px;height:14px;'
-  switch (shape) {
-    case 'circle':
-      return `<span style="${base}background:${color};border-radius:50%;"></span>`
-    case 'square':
-      return `<span style="${base}background:${color};border-radius:2px;"></span>`
-    case 'triangle':
-      return `<span style="${base}background:${color};clip-path:polygon(50% 0,100% 100%,0 100%);"></span>`
-    case 'diamond':
-      return `<span style="${base}background:${color};clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);"></span>`
-    case 'pentagon':
-      return `<span style="${base}background:${color};clip-path:polygon(50% 0,100% 38%,82% 100%,18% 100%,0 38%);"></span>`
-    default:
-      return `<span style="${base}background:${color};border-radius:50%;"></span>`
-  }
 }
 
 /**
@@ -251,7 +226,7 @@ export {
   groupPointsByPixel,
   toggleFacilityLayer,
   CLUSTER_LAYER_ID,
-  FACILITY_LAYER_ID,
+  FACILITY_LAYER_IDS,
   CLUSTER_LABEL_MIN_FONT_PX,
 } from './cluster'
 
@@ -267,3 +242,9 @@ export {
   DIMMED_OPACITY,
   DISTRICT_CODES,
 } from './chartLink'
+
+// ==== 聚合图层 id 约定（与 mapStore 五类设施层一致） ====
+export { FACILITY_LAYER_IDS as CLUSTER_FACILITY_LAYER_IDS } from './cluster'
+
+// shapeToHtml 单一事实源在 config/symbols.js（X-09），此处保持对外 API 兼容
+export { shapeToHtml } from '@/config/symbols'

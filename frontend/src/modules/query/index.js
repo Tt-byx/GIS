@@ -12,3 +12,13 @@ export {
   EMPTY_NEARBY_TEXT,
 } from './spatialQuery'
 export { suggest, dedupeByName } from './suggest'
+
+// ==== 设施点数据层（R4 集成件，热力/聚合/分级/图表的前置） ====
+export {
+  fetchAllFacilities,
+  buildFacilityLayers,
+  loadFacilityLayers,
+  getCachedFacilities,
+  clearFacilityLayers,
+  FACILITY_LAYER_IDS,
+} from './facilityData'

@@ -13,6 +13,7 @@
 import { listLayers, getLayer } from '@/core/layerRegistry'
 import { getMap } from '@/core/mapInstance'
 import { eventBus, EVENTS } from '@/core/eventBus'
+import { useMapStore } from '@/stores/mapStore'
 
 /** 透明度取值范围（FR-M3-06 输入约束） */
 const COMPARE_OPACITY_MIN = 0.1
@@ -102,6 +103,9 @@ export function enterCompare({ layerIds, opacity = COMPARE_OPACITY_DEFAULT }) {
     exitCompare()
   }
 
+  // H-04：快照事实源为 mapStore（图层树状态 + 视野），Leaflet 实况由内部快照兜底
+  const store = useMapStore()
+  store.saveViewSnapshot()
   visibilitySnapshot = captureSnapshot(map)
   const compareSet = new Set(layerIds)
   for (const { layerId, layer } of listLayers()) {
@@ -113,6 +117,11 @@ export function enterCompare({ layerIds, opacity = COMPARE_OPACITY_DEFAULT }) {
       }
     } else if (map.hasLayer(layer)) {
       map.removeLayer(layer)
+    }
+    // 图层树内登记的层（basemap/facility-*）同步树状态，保持图例置灰一致（FR-M1-05 规则 5）
+    if (store.getLayerById(layerId)) {
+      const isParticipant = compareSet.has(layerId)
+      store.setLayerVisible(layerId, isParticipant)
     }
   }
   eventBus.emit(EVENTS.THEME_CHANGE, { mode: 'compare', params: { active: true, layerIds: [...layerIds], opacity } })
@@ -131,6 +140,8 @@ export function exitCompare() {
     restoreSnapshot(map)
   }
   visibilitySnapshot = null
+  // H-04：按 mapStore 快照恢复图层树状态与视野（禁止重置为全可见）
+  useMapStore().restoreViewSnapshot()
   eventBus.emit(EVENTS.THEME_CHANGE, { mode: 'compare', params: { active: false } })
   return true
 }

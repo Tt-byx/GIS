@@ -2,6 +2,7 @@
  * CHK-TEST-M3-06 · FR-M3-06 图层叠加对比（2 断言，对应 AC-M3-06-1/2）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 const { getMapMock } = vi.hoisted(() => ({ getMapMock: vi.fn() }))
 
@@ -30,6 +31,8 @@ describe('FR-M3-06 图层叠加对比', () => {
   let layers
 
   beforeEach(() => {
+    // compare.js 已迁移至 mapStore 快照（H-04），单测需激活 Pinia
+    setActivePinia(createPinia())
     fakeMap = {
       removeLayer: vi.fn(),
       addLayer: vi.fn(),
