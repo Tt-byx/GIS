@@ -3,10 +3,10 @@
 | 字段 | 值 |
 |---|---|
 | `spec.id` | SPEC-04 |
-| `spec.version` | 1.0.0 |
+| `spec.version` | 1.1.0 |
 | `spec.status` | FROZEN |
 | `spec.owner` | 项目组 |
-| `spec.updated` | 2026-10-21 |
+| `spec.updated` | 2026-11-29 |
 | `spec.depends_on` | `00-overview.md`、`03-api-contract.md` |
 | `spec.authority` | 第 5 顺位。目录、依赖、模块边界的唯一权威。 |
 
@@ -328,8 +328,22 @@ backend/
 | `spring.datasource.password` | `${DB_PASS:}` | 环境变量 |
 | `igs.ip` | `127.0.0.1` | IGServer IP |
 | `igs.port` | `6163` | IGServer 端口 |
-| `igs.mapDoc` | `wh_facility` | 地图文档 |
+| `igs.mapDoc` | `wh_facility_main` | 地图文档（实际已发布文档名） |
 | `igs.timeoutMs` | `60000` | IGServer 调用超时 |
+| `igs.serviceName` | `600366` | 网络分析功能服务流程号（T-021） |
+| `igs.serviceArea.roadGraph` | `./data/road/study_area_drive.graphml` | 服务区用路网图（与 `ROAD_NET` 同源） |
+| `igs.serviceArea.snapTolerance` | `0.005` | 中心点吸附容差（度） |
+| `igs.serviceArea.walkSpeedKmh` | `4.8` | 步行速度（km/h） |
+| `igs.serviceArea.driveSpeedKmh` | `30` | 驾车兜底速度（km/h） |
+| `igs.serviceArea.bufferM` | `25` | 等时区路网带宽（米） |
+| `igs.serviceArea.cellM` | `20` | 等时区栅格边长（米） |
+| `igs.serviceArea.dataDir` | `./data` | CSV 数据目录 |
+| `igs.serviceArea.maxCenters` | `200` | 单次分析设施上限 |
+| `manager.ip` | `127.0.0.1` | MapGIS Manager 地址 |
+| `manager.port` | `9999` | Manager 端口 |
+| `manager.username` | `${MANAGER_USER:admin}` | Manager 账号（环境变量） |
+| `manager.password` | `${MANAGER_PASS:}` | Manager 口令（环境变量，`AR-27`） |
+| `manager.timeoutMs` | `60000` | Manager 调用超时 |
 | `amap.key` | `${AMAP_KEY:}` | 高德 Key（环境变量） |
 | `od.matrixPath` | `./data/od_matrix.csv` | OD 矩阵路径 |
 | `export.dir` | `./data/export` | 导出目录 |
@@ -401,3 +415,4 @@ backend/
 | 版本 | 日期 | 修订内容 |
 |---|---|---|
 | 1.0.0 | 2026-10-21 | 初始发布：3 部署单元、依赖矩阵、目录树、配置源、启动顺序 |
+| 1.1.0 | 2026-11-29 | §5.2 补登 `igs.serviceName`、`igs.serviceArea.*`、`manager.*` 共 13 个配置键；`igs.mapDoc` 示例更正为 `wh_facility_main`（T-900 修订） |
