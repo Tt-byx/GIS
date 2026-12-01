@@ -143,15 +143,24 @@ else
   esac
 fi
 
+# 要素端点：与后端 igs.featureEndpoint 保持一致，默认 map（见 backend/application.yml）。
+# 10.7.10.10 的 FeatureServer 多字段 outFields 一律 400，故默认链路走 MapServer；
+# 需要按老路径巡检时设 IGS_FEATURE_ENDPOINT=feature。
+FEATURE_EP="${IGS_FEATURE_ENDPOINT:-map}"
+case "$FEATURE_EP" in
+  feature) LAYER_URL="$IGS/igs/rest/services/$MAP_SVC/FeatureServer/0" ;;
+  *)       LAYER_URL="$IGS/igs/rest/services/$MAP_SVC/MapServer/0" ;;
+esac
+
 # ---------------------------------------------------------------- 3. 图层加载状态
 # extent 全 0 / fields 为 0 是「服务在数据源就绪前加载」的典型特征（见头注释）
-META="$(curl -s -m 30 "$IGS/igs/rest/services/$MAP_SVC/FeatureServer/0?f=json" | tr -d '\r')"
+META="$(curl -s -m 30 "$LAYER_URL?f=json" | tr -d '\r')"
 EXT="$(printf '%s' "$META" | grep -oE '"xmin":[-0-9.]+' | head -1 | cut -d: -f2)"
 NFL="$(printf '%s' "$META" | grep -oE '"name":"' | wc -l | tr -d ' ')"
 if [ -n "$EXT" ] && [ "$EXT" != "0" ] && [ "$EXT" != "0.0" ] && [ "${NFL:-0}" -ge 20 ]; then
-  ok "图层已加载：xmin=$EXT，字段数 $NFL"
+  ok "图层已加载（$FEATURE_EP）：xmin=$EXT，字段数 $NFL"
 else
-  bad "图层未正确加载：xmin=${EXT:-<空>}，字段数 ${NFL:-0}"
+  bad "图层未正确加载（$FEATURE_EP）：xmin=${EXT:-<空>}，字段数 ${NFL:-0}"
   if [ "$CHECK_ONLY" = "0" ]; then
     cat <<'TIP'
          典型原因：发布服务时数据源尚不存在，服务缓存了空图层。
@@ -161,7 +170,7 @@ TIP
 fi
 
 # ---------------------------------------------------------------- 4. 端到端验证
-COUNT="$(curl -s -m 60 "$IGS/igs/rest/services/$MAP_SVC/FeatureServer/0/query?where=1%3D1&returnCountOnly=true&f=json" | tr -d '\r' | grep -oE '"count":[0-9]+' | cut -d: -f2)"
+COUNT="$(curl -s -m 60 "$LAYER_URL/query?where=1%3D1&returnCountOnly=true&f=json" | tr -d '\r' | grep -oE '"count":[0-9]+' | cut -d: -f2)"
 if [ "$COUNT" = "$EXPECT_COUNT" ]; then
   ok "要素查询可用：count=$EXPECT_COUNT"
 else
