@@ -31,6 +31,7 @@ import { runAccessibility, renderAccessibilityLayer } from '@/modules/analysis/a
 import { clearAllAnalysisResults, addAnalysisResult } from '@/modules/analysis/resultManage'
 import { runExport } from '@/modules/report/export'
 import { fetchDict } from '@/api/meta'
+import { fetchDistrictStats } from '@/api/stats'
 import { eventBus, EVENTS } from '@/core/eventBus'
 
 const filterStore = useFilterStore()
@@ -101,6 +102,8 @@ const analysisMessage = ref('')
 
 // 统计报表状态
 const statRows = ref([])
+// 统计元信息（metric / unit / dataDate 由 API-04 返回，用于拼表头）
+const statMeta = ref({ metric: 'count', unit: '', dataDate: '' })
 
 // 中类候选项（随大类联动，来自 API-01 字典）
 const categoryL2Options = computed(() => {
@@ -480,18 +483,66 @@ function handleClearAnalysis() {
   analysisMessage.value = '已清除全部分析图层'
 }
 
+// 统计报表取数（API-04）：params 与查询同名同值，导出/展示共用
+async function loadDistrictStats() {
+  const res = await fetchDistrictStats({
+    level: classLevel.value,
+    categoryL1: selectedCategory.value || 'ALL',
+    metric: classMetric.value,
+    districtCode: selectedDistrict.value || undefined,
+  })
+  const meta = {
+    metric: res.metric || classMetric.value,
+    unit: res.unit || '',
+    dataDate: res.dataDate || '',
+  }
+  statMeta.value = meta
+  // unit / dataDate 是接口级的常量，逐行补上以便前端直出 CSV 时成列
+  statRows.value = (res.list || []).map((row) => ({
+    ...row,
+    unit: meta.unit,
+    dataDate: meta.dataDate,
+  }))
+  return statRows.value
+}
+
+// 表头与后端 ExportService.statHeaders() 保持一致（7 列，metric=count 时少一列「设施数」）
+function buildStatHeaders(metric) {
+  const metricLabel =
+    metric === 'density' ? '设施密度(个/km²)' : metric === 'perCapita' ? '每万人设施数' : '设施数'
+  const headers = [
+    { key: 'unitCode', label: '单元代码' },
+    { key: 'unitName', label: '单元名称' },
+    { key: 'value', label: metricLabel },
+    { key: 'unit', label: '单位' },
+  ]
+  if (metric !== 'count') headers.push({ key: 'facCount', label: '设施数' })
+  headers.push({ key: 'popTotal', label: '常住人口' }, { key: 'dataDate', label: '数据版本' })
+  return headers
+}
+
 // 导出处理
 async function handleExportReport(format) {
-  const headers = [
-    { key: 'unitName', label: '单元名称' },
-    { key: 'facilityCount', label: '设施数' },
-    { key: 'perCapitaDisplay', label: '每万人设施数' },
-  ]
+  try {
+    await loadDistrictStats()
+  } catch (err) {
+    // 取数失败不阻塞导出：rows 为空时前端直出「只有表头」的文件
+    console.warn('统计取数失败，导出将使用当前已有数据', err)
+  }
+  const headers = buildStatHeaders(statMeta.value.metric)
   await runExport({
     type: 'STAT_DISTRICT',
     format,
     headers,
-    rows: statRows.value.length ? statRows.value : [{ unitName: '青山区', facilityCount: 120, perCapitaDisplay: '14.5' }],
+    // 空表时不再塞兜底数据，交给 runExport 输出「只有表头」的文件
+    rows: statRows.value,
+    // 与 API-04 查询参数同名同值，保证导出跟随界面当前筛选
+    params: {
+      level: classLevel.value,
+      categoryL1: selectedCategory.value || 'ALL',
+      metric: classMetric.value,
+      districtCode: selectedDistrict.value || null,
+    },
     filename: 'stat_report',
   })
 }
