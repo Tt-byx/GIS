@@ -3,10 +3,10 @@
 | 字段 | 值 |
 |---|---|
 | `spec.id` | SPEC-06 |
-| `spec.version` | 1.0.0 |
+| `spec.version` | 1.1.0 |
 | `spec.status` | FROZEN |
 | `spec.owner` | 项目组 |
-| `spec.updated` | 2026-10-21 |
+| `spec.updated` | 2026-12-01 |
 | `spec.depends_on` | `00-overview.md`、`01-requirements.md`、`05-conventions.md` |
 | `spec.authority` | 第 7 顺位。测试与自检的唯一权威。 |
 
@@ -193,6 +193,7 @@ CHECK CHK-TEST-M3-03 PASS 4/4 assertions
 | 断点分级 | `CHK-TEST-BE-BREAKS` | `BreaksUtilTest.java` | 4 | Jenks 与等间距两种 |
 | Excel 导出 | `CHK-TEST-BE-EXPORT` | `ExportServiceTest.java` | 3 | 含 BOM 校验、空表头校验 |
 | 字段映射 | `CHK-TEST-BE-MAPPING` | `FieldMappingTest.java` | 3 | 含 5 条例外映射 |
+| 字典/元数据 | `CHK-TEST-BE-META` | `DictServiceTest.java` | 6 | 覆盖 5 大类、中类 25、街道 36、token 空串 |
 
 **2SFCA 测试用例（强制，MUST 逐条实现）**
 
@@ -287,3 +288,4 @@ CHECK CHK-TEST-M3-03 PASS 4/4 assertions
 | 版本 | 日期 | 修订内容 |
 |---|---|---|
 | 1.0.0 | 2026-10-21 | 初始发布：6 层测试、check.sh 契约、8 个通用 CHECK、30 个 FR 检查、8 项手工验收 |
+| 1.1.0 | 2026-12-01 | §4.7 补登 `CHK-TEST-BE-META` → `DictServiceTest.java`（断言下限 6）；`07` 中 T-023 DoD 原引用的 `CHK-TEST-META` 系命名笔误，以本表为准（R1 提出，T-900） |

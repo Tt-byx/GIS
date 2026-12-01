@@ -3,10 +3,10 @@
 | 字段 | 值 |
 |---|---|
 | `spec.id` | SPEC-07 |
-| `spec.version` | 1.0.0 |
+| `spec.version` | 1.1.0 |
 | `spec.status` | FROZEN（任务状态部分动态更新） |
 | `spec.owner` | 项目组 |
-| `spec.updated` | 2026-10-21 |
+| `spec.updated` | 2026-12-01 |
 | `spec.depends_on` | `00`–`06` 全部 |
 | `spec.authority` | 第 8 顺位。任务拆分与依赖的唯一权威。 |
 
@@ -336,12 +336,12 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-004, T-002 |
 | 允许修改 | `project/backend/src/main/java/.../controller/MetaController.java`, `.../service/DictService.java`, `.../mapper/Dict*Mapper.java`, `.../dto/DictResponse.java` |
 | 读这些 | `03-api-contract.md` §3；`02-data-model.md` §6 |
 | 产出 | `GET /api/v1/meta/dict` 完整实现 |
-| DoD | 1) `CHK-API` 的 `API-01` 通过（5 大类、3 区）；2) `categories` 按 `SORT_NO` 升序；3) `tiandituToken` 为占位符时返回 `""`；4) `CHK-TEST-META` 通过 |
+| DoD | 1) `CHK-API` 的 `API-01` 通过（5 大类、3 区）；2) `categories` 按 `SORT_NO` 升序；3) `tiandituToken` 为占位符时返回 `""`；4) `CHK-TEST-BE-META` 通过（`06` §4.7，2026-12-01 命名对齐） |
 | 工时 | 4h |
 | 提交 | `feat(FR-M2-01): 实现字典接口 API-01` |
 
@@ -349,7 +349,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-022, T-023 |
 | 允许修改 | `.../controller/FacilityController.java`, `.../service/FacilityService.java`, `.../dto/FacilityDto.java`, `.../dto/PageResult.java` |
 | 读这些 | `03-api-contract.md` §4；`02-data-model.md` §6.2, §6.3 |
@@ -362,7 +362,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-023 |
 | 允许修改 | `.../service/SuggestService.java`, `.../controller/FacilityController.java`, `.../config/CacheConfig.java` |
 | 读这些 | `03-api-contract.md` §5 |
@@ -388,7 +388,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-023 |
 | 允许修改 | `.../controller/StatsController.java`, `.../service/StatsService.java`, `.../mapper/StatDistrictMapper.java`, `.../dto/StatDto.java` |
 | 读这些 | `03-api-contract.md` §6；`02-data-model.md` §6.4 |
@@ -414,7 +414,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-018, T-027 |
 | 允许修改 | `.../service/AccessibilityService.java`, `.../service/BreaksUtil.java`, `.../controller/AnalysisController.java`, `.../dto/AccessibilityReq.java`, `.../dto/AccessibilityResp.java`, `src/test/java/.../AccessibilityServiceTest.java` |
 | 读这些 | `03-api-contract.md` §8；`06-testing.md` §4.7（`TC-2SFCA-1..6`） |
@@ -427,7 +427,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-027 |
 | 允许修改 | `.../controller/ExportController.java`, `.../service/ExportService.java`, `.../mapper/ExportLogMapper.java`, `.../dto/ExportReq.java`, `src/test/java/.../ExportServiceTest.java` |
 | 读这些 | `03-api-contract.md` §9 |
@@ -440,7 +440,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-023..T-030 全部 |
 | 允许修改 | `project/api/openapi.yaml` |
 | 读这些 | `03-api-contract.md` 全文 |
@@ -803,3 +803,4 @@ T-064 ← T-060..T-063
 | 版本 | 日期 | 修订内容 |
 |---|---|---|
 | 1.0.0 | 2026-10-21 | 初始发布：47 个任务（阶段 0–4）+ 1 个条件任务 + 依赖图 + 14 轮并行建议 |
+| 1.1.0 | 2026-12-01 | ① T-023 DoD 的 `CHK-TEST-META` 更正为 `CHK-TEST-BE-META`（`06` §4.7 已登记）；② R7 的 T-023/T-024/T-025/T-027/T-029/T-030/T-031 七项状态 TODO→DONE（接口、单测、openapi 均已在 main 交付，佐证见 `docs/接口约定.md` §12 自检记录；T-026/T-028 归 R6，未在本批次内）。R1 提出，R0 执行（T-900） |

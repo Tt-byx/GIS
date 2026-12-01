@@ -5,10 +5,10 @@
 | 字段 | 值 |
 |---|---|
 | `spec.id` | SPEC-00 |
-| `spec.version` | 1.2.0 |
+| `spec.version` | 1.3.0 |
 | `spec.status` | FROZEN |
 | `spec.owner` | 项目组（6 人） |
-| `spec.updated` | 2026-11-29 |
+| `spec.updated` | 2026-12-01 |
 | `spec.reader` | 全部 AI agent + 人类成员 |
 | `spec.depends_on` | 无（本文件为根） |
 | `spec.authority` | 最高。与其他文件冲突时以本文件为准 |
@@ -210,6 +210,8 @@
 | 2026-10-21 | 全部（初始发布） | 建立 AI 协作规范基线 | 全部 | — |
 | 2026-11-18 | 全部规范文档及 OpenAPI | 研究区范围由洪山区、武昌区、汉阳区变更为青山区、武昌区、汉阳区（区码 420111 变更为 420107） | 全部 | 用户要求 |
 | 2026-11-29 | `04-architecture.md` §5.2 | 补登 `igs.serviceName`、`igs.serviceArea.*`、`manager.*` 配置键（`P-06` 冲突裁决：T-021/T-028 DoD 已要求使用）；`igs.mapDoc` 更正为 `wh_facility_main` | T-008, T-021, T-022, T-026, T-028 | R6 |
+| 2026-12-01 | `06-testing.md` §4.7、`07-tasks.md` T-023 | 补登 `CHK-TEST-BE-META`（T-023 DoD 原引用 `CHK-TEST-META`，`06` §4.7 无此 ID，属命名笔误，按 `BE-*` 系列命名规则登记为 `CHK-TEST-BE-META` → `DictServiceTest.java`） | T-023 | R1 |
+| 2026-12-01 | `07-tasks.md` | R7 的 T-023/T-024/T-025/T-027/T-029/T-030/T-031 七项实际已交付（接口、单测、openapi 均在 main），状态 TODO→DONE 对齐进度统计与验收清单 | T-023..T-031（R7 部分） | R1 |
 
 ---
 
@@ -220,6 +222,7 @@
 | 1.0.0 | 2026-10-21 | 初始发布，8 份文件同步冻结 |
 | 1.1.0 | 2026-11-18 | 研究区范围变更为青山区（420107）、武昌区（420106）、汉阳区（420105），同步更新相关规范与示例 |
 | 1.2.0 | 2026-11-29 | `04` §5.2 补登服务区与 Manager 相关配置键，`igs.mapDoc` 更正为 `wh_facility_main`（T-900） |
+| 1.3.0 | 2026-12-01 | `06` §4.7 补登 `CHK-TEST-BE-META`；`07` 中 R7 七项任务状态对齐为 DONE（R1 提出，R0 执行，T-900） |
 
 ---
 
