@@ -3,7 +3,7 @@
 | 字段 | 值 |
 |---|---|
 | `spec.id` | SPEC-07 |
-| `spec.version` | 1.1.0 |
+| `spec.version` | 1.2.0 |
 | `spec.status` | FROZEN（任务状态部分动态更新） |
 | `spec.owner` | 项目组 |
 | `spec.updated` | 2026-12-01 |
@@ -215,7 +215,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-012 |
 | 允许修改 | `project/data-scripts/04_quality_check.py`, `project/scripts/check_gdb.py`, `project/docs/数据质量报告.md` |
 | 读这些 | `02-data-model.md` §7（`DG-01..DG-06`）、需求文档 §5.5 |
@@ -669,7 +669,7 @@
 
 | 字段 | 值 |
 |---|---|
-| 状态 | TODO |
+| 状态 | DONE |
 | 依赖 | T-060 |
 | 允许修改 | `project/README.md`, `project/docs/设计说明.md`, `project/docs/数据说明.md` |
 | 读这些 | `00-overview.md` §4（成功标准） |
@@ -804,3 +804,4 @@ T-064 ← T-060..T-063
 |---|---|---|
 | 1.0.0 | 2026-10-21 | 初始发布：47 个任务（阶段 0–4）+ 1 个条件任务 + 依赖图 + 14 轮并行建议 |
 | 1.1.0 | 2026-12-01 | ① T-023 DoD 的 `CHK-TEST-META` 更正为 `CHK-TEST-BE-META`（`06` §4.7 已登记）；② R7 的 T-023/T-024/T-025/T-027/T-029/T-030/T-031 七项状态 TODO→DONE（接口、单测、openapi 均已在 main 交付，佐证见 `docs/接口约定.md` §12 自检记录；T-026/T-028 归 R6，未在本批次内）。R1 提出，R0 执行（T-900） |
+| 1.2.0 | 2026-12-01 | T-013、T-063 状态 TODO→DONE：`feat/T-013-quality-report` 分支合入 main（质量报告/核验脚本/`check_gdb.py`），数据补采与复核后全部 DG/DQ 复测 PASS（`docs/数据质量报告.md` §7）；`docs/设计说明.md` 补齐，T-063 三份文档交付完整。R1 提出，R0 执行 |

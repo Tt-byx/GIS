@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | `spec.id` | SPEC-00 |
-| `spec.version` | 1.3.0 |
+| `spec.version` | 1.4.0 |
 | `spec.status` | FROZEN |
 | `spec.owner` | 项目组（6 人） |
 | `spec.updated` | 2026-12-01 |
@@ -212,6 +212,7 @@
 | 2026-11-29 | `04-architecture.md` §5.2 | 补登 `igs.serviceName`、`igs.serviceArea.*`、`manager.*` 配置键（`P-06` 冲突裁决：T-021/T-028 DoD 已要求使用）；`igs.mapDoc` 更正为 `wh_facility_main` | T-008, T-021, T-022, T-026, T-028 | R6 |
 | 2026-12-01 | `06-testing.md` §4.7、`07-tasks.md` T-023 | 补登 `CHK-TEST-BE-META`（T-023 DoD 原引用 `CHK-TEST-META`，`06` §4.7 无此 ID，属命名笔误，按 `BE-*` 系列命名规则登记为 `CHK-TEST-BE-META` → `DictServiceTest.java`） | T-023 | R1 |
 | 2026-12-01 | `07-tasks.md` | R7 的 T-023/T-024/T-025/T-027/T-029/T-030/T-031 七项实际已交付（接口、单测、openapi 均在 main），状态 TODO→DONE 对齐进度统计与验收清单 | T-023..T-031（R7 部分） | R1 |
+| 2026-12-01 | 数据资产（`data/clean/facility_clean.*`）、`feat/T-013-quality-report` 合入 | 福利设施补采 55 条（`WEL` 115→169、`CHW` 归零解决、25 中类全非空）+ `PRK`/`WEL` 分类复核删除非设施 POI 260 条、改判 1 条，总计 5534→5330；质量报告 v1.1 全指标 PASS；`T-013`/`T-063` 状态对齐 DONE（`docs/数据质量报告.md` §7） | T-011..T-013, T-063 | R1 |
 
 ---
 
@@ -223,6 +224,7 @@
 | 1.1.0 | 2026-11-18 | 研究区范围变更为青山区（420107）、武昌区（420106）、汉阳区（420105），同步更新相关规范与示例 |
 | 1.2.0 | 2026-11-29 | `04` §5.2 补登服务区与 Manager 相关配置键，`igs.mapDoc` 更正为 `wh_facility_main`（T-900） |
 | 1.3.0 | 2026-12-01 | `06` §4.7 补登 `CHK-TEST-BE-META`；`07` 中 R7 七项任务状态对齐为 DONE（R1 提出，R0 执行，T-900） |
+| 1.4.0 | 2026-12-01 | 设施数据 5534→5330（福利补采 55 + 分类复核清理 260 + 改判 1），`T-013`/`T-063` 状态对齐 DONE（R1 提出，R0 执行） |
 
 ---
 
