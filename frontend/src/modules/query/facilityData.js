@@ -12,6 +12,7 @@ import { registerLayer, removeFromMap } from '@/core/layerRegistry'
 import { createFeatureServer } from '@/core/serviceFactory'
 import { LAYERS } from '@/config'
 import { CATEGORY_SYMBOLS, CATEGORY_ORDER, shapeToHtml } from '@/config/symbols'
+import { mapGdbFeature } from './spatialQuery'
 
 /** 设施子图层号（LAYERS.LAYER_FACILITY = 'wh_facility/0'） */
 const FACILITY_SUB_LAYER_ID = String(LAYERS.LAYER_FACILITY).split('/')[1] || '0'
@@ -39,7 +40,6 @@ export async function fetchAllFacilities() {
   })
   const featureSet = res && res.data && res.data.featureSet
   const features = featureSet && Array.isArray(featureSet.features) ? featureSet.features : []
-  const { mapGdbFeature } = await import('./spatialQuery')
   return features
     .map(mapGdbFeature)
     .filter((item) => Number.isFinite(item.lon) && Number.isFinite(item.lat))
