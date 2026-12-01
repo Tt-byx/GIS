@@ -65,7 +65,13 @@
 ```bash
 mysql -u root -p < db/schema.sql     # 建库建表（含字段 COMMENT）
 mysql -u root -p < db/seed.sql       # 种子数据：25 类字典、3 区、街道、系统配置
+mysql -u root -p < data/stats/stat_district_import.sql    # 分区统计预计算（702 行）
+mysql -u root -p < data/stats/stat_coverage_import.sql    # 覆盖率预计算（360 行）
 ```
+
+> 后两条容易漏。`STAT_DISTRICT` / `STAT_COVERAGE` 是**派生表**，`seed.sql` 只灌字典，
+> 不执行这两条的话 `API-04` 返回 `2001 数据不存在`、导出只有表头。
+> 数据源为 `data/clean/facility_clean.csv`，重算后覆盖导入即可（`UK_STAT` 保证不重复）。
 
 ### 2. IGServer 服务发布
 
