@@ -53,7 +53,10 @@ amap:
   key: ${AMAP_KEY:}
 
 od:
-  matrixPath: ./data/od_matrix.csv
+  # 以 OD_MATRIX_META.FILE_PATH 为准（2026-12-01 由 ./data/od_matrix.csv 统一到此路径）
+  matrixPath: ./data/od/od_matrix.csv
+  # 幂等窗口（小时，A-25），缺省 24
+  cacheHours: 24
 
 export:
   dir: ./data/export
