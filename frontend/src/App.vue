@@ -24,7 +24,7 @@ import { loadFacilityLayers, getCachedFacilities } from '@/modules/query'
 import { assemblePanelRows } from '@/modules/query/detailPanel'
 import { useFilterStore } from '@/stores/filterStore'
 import { useMapStore } from '@/stores/mapStore'
-import { applyHeatmap, clearHeatmap, applyCluster, clearCluster, applyClassBreaks, clearClassBreaks, loadChartData, buildPieOption, buildBarOption, highlightCategory, locateDistrict } from '@/modules/theme-viz'
+import { applyHeatmap, clearHeatmap, applyCluster, clearCluster, applyClassBreaks, clearClassBreaks, loadChartData, buildPieOption, buildBarOption, highlightCategory, locateDistrict, enterCompare, exitCompare } from '@/modules/theme-viz'
 import { runBuffer } from '@/modules/analysis/buffer'
 import { runServiceArea, renderServiceAreaLayer } from '@/modules/analysis/serviceArea'
 import { runAccessibility, renderAccessibilityLayer } from '@/modules/analysis/accessibility'
@@ -365,25 +365,22 @@ function handleEnterCompare() {
 }
 
 function enterCompareSafe(layerIds) {
-  // 复用 theme-viz 的对比编排（懒加载避免循环依赖）
-  import('@/modules/theme-viz').then(({ enterCompare }) => {
-    try {
-      enterCompare({ layerIds, opacity: Number(compareOpacity.value) })
-      ElMessage.success('已进入图层对比，退出时恢复原状态')
-    } catch (err) {
-      console.error('进入图层对比失败:', err)
-      ElMessage.error('进入对比失败：' + (err.message || '至少需要 2 个图层'))
-      isCompareOn.value = false
-    }
-  })
+  // theme-viz 已在文件头静态引入：原先是 import() 懒加载，与静态引入同模块混用，
+  // 构建期报「dynamic import will not move module into another chunk」，且快速点退出会拿到未就绪的 Promise。
+  try {
+    enterCompare({ layerIds, opacity: Number(compareOpacity.value) })
+    ElMessage.success('已进入图层对比，退出时恢复原状态')
+  } catch (err) {
+    console.error('进入图层对比失败:', err)
+    ElMessage.error('进入对比失败：' + (err.message || '至少需要 2 个图层'))
+    isCompareOn.value = false
+  }
 }
 
 function handleExitCompare() {
-  import('@/modules/theme-viz').then(({ exitCompare }) => {
-    exitCompare()
-    isCompareOn.value = false
-    ElMessage.success('已退出图层对比')
-  })
+  exitCompare()
+  isCompareOn.value = false
+  ElMessage.success('已退出图层对比')
 }
 
 // 图表点击联动（FR-M3-05）

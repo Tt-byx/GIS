@@ -243,6 +243,11 @@ export {
   DISTRICT_CODES,
 } from './chartLink'
 
+// ==== 图层叠加对比（T-045，实现在 ./compare） ====
+// App.vue 原先是 import('@/modules/theme-viz') 动态取这两个方法，但本文件没做再导出，
+// 取到的是 undefined → 点「进入对比」必然 TypeError（且单测直接 import ../compare，测不到）。
+export { enterCompare, exitCompare, isCompareActive } from './compare'
+
 // ==== 聚合图层 id 约定（与 mapStore 五类设施层一致） ====
 export { FACILITY_LAYER_IDS as CLUSTER_FACILITY_LAYER_IDS } from './cluster'
 

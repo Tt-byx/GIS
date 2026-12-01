@@ -14,6 +14,7 @@ import { listLayers, getLayer } from '@/core/layerRegistry'
 import { getMap } from '@/core/mapInstance'
 import { eventBus, EVENTS } from '@/core/eventBus'
 import { useMapStore } from '@/stores/mapStore'
+import { applyLayerOpacity, readLayerOpacity } from '@/core/layerOpacity'
 
 /** 透明度取值范围（FR-M3-06 输入约束） */
 const COMPARE_OPACITY_MIN = 0.1
@@ -35,15 +36,6 @@ export function isCompareActive() {
 }
 
 /**
- * 读取图层当前透明度（无透明度能力的图层记 null）。
- * @param {object} layer Leaflet 图层实例
- * @returns {number | null}
- */
-function readOpacity(layer) {
-  return layer && layer.options && typeof layer.options.opacity === 'number' ? layer.options.opacity : null
-}
-
-/**
  * 捕获全部已登记图层的可见性快照。
  * @param {object} map Leaflet 地图
  * @returns {Map<string, {isOnMap: boolean, opacity: number | null}>}
@@ -51,7 +43,7 @@ function readOpacity(layer) {
 function captureSnapshot(map) {
   const snapshot = new Map()
   for (const { layerId, layer } of listLayers()) {
-    snapshot.set(layerId, { isOnMap: map.hasLayer(layer), opacity: readOpacity(layer) })
+    snapshot.set(layerId, { isOnMap: map.hasLayer(layer), opacity: readLayerOpacity(layer) })
   }
   return snapshot
 }
@@ -74,11 +66,7 @@ function restoreSnapshot(map) {
       map.removeLayer(layer)
     }
     if (state.opacity !== null) {
-      if (typeof layer.setOpacity === 'function') {
-        layer.setOpacity(state.opacity)
-      } else {
-        layer.options.opacity = state.opacity
-      }
+      applyLayerOpacity(layer, state.opacity)
     }
   }
 }
@@ -110,11 +98,7 @@ export function enterCompare({ layerIds, opacity = COMPARE_OPACITY_DEFAULT }) {
   const compareSet = new Set(layerIds)
   for (const { layerId, layer } of listLayers()) {
     if (compareSet.has(layerId)) {
-      if (typeof layer.setOpacity === 'function') {
-        layer.setOpacity(opacity)
-      } else {
-        layer.options.opacity = opacity
-      }
+      applyLayerOpacity(layer, opacity)
     } else if (map.hasLayer(layer)) {
       map.removeLayer(layer)
     }

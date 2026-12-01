@@ -15,6 +15,7 @@ import { fetchDistrictStats } from '@/api/stats'
 import { getMap } from '@/core/mapInstance'
 import { getLayer } from '@/core/layerRegistry'
 import { eventBus, EVENTS } from '@/core/eventBus'
+import { applyLayerOpacity } from '@/core/layerOpacity'
 import { CATEGORY_SYMBOLS, CATEGORY_ORDER } from '@/config/symbols'
 
 /** 图表容器固定高度（FR-M3-05 规则 1） */
@@ -139,11 +140,8 @@ export function highlightCategory(code) {
   for (const [layerCode, layer] of highlightLayerOpacity) {
     const isTarget = layerCode === next
     const opacity = next === null || isTarget ? 1 : DIMMED_OPACITY
-    if (typeof layer.setOpacity === 'function') {
-      layer.setOpacity(opacity)
-    } else {
-      layer.options.opacity = opacity
-    }
+    // 设施图层是 GeoJSON（FeatureGroup），没有 setOpacity，交给 core 的能力降级链（D-1）
+    applyLayerOpacity(layer, opacity)
     eventBus.emit(EVENTS.LAYER_VISIBILITYCHANGE, { layerId: layerCode, visible: opacity > 0 })
   }
   highlightCategory.current = next

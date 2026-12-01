@@ -39,6 +39,11 @@ describe('FR-M3-06 图层叠加对比', () => {
       hasLayer: vi.fn(() => true),
     }
     getMapMock.mockReturnValue(fakeMap)
+    // 模块级快照会跨用例残留：上一条用例若停在对比模式，本条的 enterCompare 会先走
+    // exitCompare 恢复旧快照，把 options.opacity 冲成 1，导致快照断言假红。先清干净。
+    if (isCompareActive()) {
+      exitCompare()
+    }
     layers = {}
     for (const id of THREE_IDS) {
       layers[id] = makeLayer()
