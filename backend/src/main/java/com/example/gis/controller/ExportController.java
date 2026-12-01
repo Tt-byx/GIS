@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * API-07 导出（SPEC/03-api-contract.md §9）。
@@ -54,20 +56,43 @@ public class ExportController {
         return MediaType.parseMediaType(contentType).toString();
     }
 
+    /** 14 位时间戳（契约 §9 业务规则 2）。 */
+    private static final Pattern TIMESTAMP = Pattern.compile("(\\d{14})$");
+
     /**
      * {@code attachment; filename="<ascii 回落>"; filename*=UTF-8''<urlencoded>}。
      * 回落名只用 ASCII：HTTP 头按 ISO-8859-1 编码，中文字节会被浏览器按 latin1 解析成乱码。
+     *
+     * <p>前缀全是中文时不能把整段抹掉——时间戳要留住，否则同一目录连续导两次会互相覆盖。
+     * 做法是把前缀与时间戳分开处理：中文前缀回落成 {@code export}，时间戳原样保留。
      */
     public static String contentDisposition(String filename) {
+        int dot = filename.lastIndexOf('.');
+        String ext = dot >= 0 ? filename.substring(dot) : "";
+        String stem = dot >= 0 ? filename.substring(0, dot) : filename;
+
+        // 先把 14 位时间戳摘出来，再看前缀还剩什么：只抹前缀，时间戳必须留住
+        Matcher tsMatcher = TIMESTAMP.matcher(stem);
+        String ts = tsMatcher.find() ? tsMatcher.group(1) : "";
+        String prefixRaw = ts.isEmpty() ? stem : stem.substring(0, stem.length() - ts.length());
+
         // 去掉非 ASCII 字符而不是替换成 _，否则中文前缀会留下一长串下划线
-        String ascii = filename.replaceAll("[^\\x20-\\x7E]", "").replace("\"", "").trim();
-        ascii = ascii.replaceAll("^[_. ]+", "");
-        if (ascii.isEmpty()) {
-            int dot = filename.lastIndexOf('.');
-            ascii = "export" + (dot >= 0 ? filename.substring(dot) : "");
+        String asciiPrefix = sanitizeAscii(prefixRaw);
+        if (asciiPrefix.replaceAll("[^A-Za-z0-9]", "").isEmpty()) {
+            asciiPrefix = "export";
         }
+        String ascii = asciiPrefix + (ts.isEmpty() ? "" : "_" + ts) + ext;
+
         String encoded = URLEncoder.encode(filename, StandardCharsets.UTF_8)
                 .replace("+", "%20");
         return "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded;
+    }
+
+    /** 只留 ASCII 的 {@code [A-Za-z0-9_.-]}，并去掉首尾分隔符，避免拼出 {@code a__b} 这种名字。 */
+    private static String sanitizeAscii(String value) {
+        return value.replaceAll("[^\\x20-\\x7E]", "")
+                .replaceAll("[^A-Za-z0-9_.-]", "")
+                .replaceAll("^[_.-]+", "")
+                .replaceAll("[_.-]+$", "");
     }
 }

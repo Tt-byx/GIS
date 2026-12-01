@@ -261,6 +261,20 @@ class ExportServiceTest {
         assertThat(header).doesNotContain("\r", "\n");
         // 中文字节必须以百分号编码出现在 filename* 中
         assertThat(header).contains("%E5%88%86%E5%8C%BA%E7%BB%9F%E8%AE%A1");
+        // ASCII 回落名保留时间戳，否则同目录连续导出会互相覆盖
+        assertThat(header).contains("filename=\"export_20261130120000.csv\"");
+    }
+
+    @Test
+    @DisplayName("ASCII 前缀原样保留，纯中文无时间戳时回落成 export")
+    void contentDispositionAsciiFallback() {
+        assertThat(ExportController.contentDisposition("stat_20261130120000.xlsx"))
+                .contains("filename=\"stat_20261130120000.xlsx\"");
+        assertThat(ExportController.contentDisposition("分区统计.csv"))
+                .contains("filename=\"export.csv\"");
+        // 引号与路径分隔符绝不能进头，防头部注入
+        assertThat(ExportController.contentDisposition("a\"b/分区_20261130120000.csv"))
+                .doesNotContain("\"a\"b");
     }
 
     private static Map<String, String> unzip(byte[] bytes) throws IOException {
