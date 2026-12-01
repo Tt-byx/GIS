@@ -42,6 +42,24 @@ http.interceptors.response.use(
   },
   (error) => {
     const body = error.response && error.response.data
+
+    // responseType:'blob'（如 API-07 导出）时，后端返回的 JSON 错误也会被包成 Blob，
+    // 直接读 body.code 取不到，会退化成“请求失败”。先解出文本再判 code（03 §9 错误表）。
+    if (typeof Blob !== 'undefined' && body instanceof Blob) {
+      return body.text().then((text) => {
+        let json = null
+        try {
+          json = JSON.parse(text)
+        } catch {
+          // 非 JSON（如真的二进制/纯文本错误），保留原始错误
+        }
+        if (json && typeof json.code !== 'undefined') {
+          throw new ApiError(json.code, json.msg, json.traceId)
+        }
+        throw error
+      })
+    }
+
     if (body && typeof body.code !== 'undefined') {
       throw new ApiError(body.code, body.msg, body.traceId)
     }

@@ -491,7 +491,15 @@ async function handleExportReport(format) {
     type: 'STAT_DISTRICT',
     format,
     headers,
-    rows: statRows.value.length ? statRows.value : [{ unitName: '青山区', facilityCount: 120, perCapitaDisplay: '14.5' }],
+    // 空表时不再塞兜底数据，交给 runExport 输出「只有表头」的文件
+    rows: statRows.value,
+    // 与 API-04 查询参数同名同值，保证导出跟随界面当前筛选
+    params: {
+      level: classLevel.value,
+      categoryL1: selectedCategory.value || 'ALL',
+      metric: classMetric.value,
+      districtCode: selectedDistrict.value || null,
+    },
     filename: 'stat_report',
   })
 }
