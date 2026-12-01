@@ -1,5 +1,5 @@
-# 统一自检入口 PowerShell 等价实现（T-04：与 check.sh 行为必须一致）。
-# 先行实现范围：CHK-LINT / CHK-BUILD / CHK-DEP（前端部分）/ CHK-UNIT。
+﻿# 统一自检入口 PowerShell 等价实现（T-04：与 check.sh 行为必须一致）。
+# 实现范围：CHK-LINT / CHK-BUILD / CHK-DEP（前端部分）/ CHK-UNIT / CHK-API（委托 scripts/check_api.py）。
 param(
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Checks
@@ -39,6 +39,23 @@ function Invoke-NpmCheck {
     }
 }
 
+function Invoke-ApiCheck {
+    # 在线检查：委托 scripts/check_api.py（自打印一行 CHECK 摘要并写 .log\CHK-API.log）。
+    # 退出码透传：0=PASS；1=至少一项 FAIL；2=服务未启动/环境不可用（T-06，MUST NOT 报成代码失败）。
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
+    if (-not $py) {
+        Write-Output 'CHECK CHK-API FAIL python 不存在，环境不可用'
+        $script:FinalExit = 2
+        return
+    }
+    $env:PYTHONUTF8 = '1'
+    try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+    & $py.Source (Join-Path $Root 'scripts\check_api.py') | ForEach-Object { $_.ToString() }
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { $script:FinalExit = $code }
+}
+
 function Invoke-DepGrep {
     param([string]$SubId, [string]$Pattern, [string]$Target, [string]$Exclude)
     if (-not (Test-Path $Target)) { return }
@@ -48,7 +65,7 @@ function Invoke-DepGrep {
     if (-not $out) { return }
     $lines = ($out | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line)" }) -join "`n"
     Add-Content -Path (Join-Path $LogDir 'CHK-DEP.log') -Value "[$SubId]`n$lines"
-    if (-not $script:DepFirst) { $script:DepFirst = "$SubId: $(($out | Select-Object -First 1).Line)" }
+    if (-not $script:DepFirst) { $script:DepFirst = "${SubId}: $(($out | Select-Object -First 1).Line)" }
     $script:DepViolations++
 }
 
@@ -82,7 +99,7 @@ function Invoke-DepCheck {
 }
 
 if (-not $Checks -or $Checks.Count -eq 0) {
-    Write-Output '用法: scripts/check.ps1 <CHECK_ID>... | all' | Write-Error
+    Write-Output '用法: scripts/check.ps1 <CHECK_ID>... | all（CHK-API 需后端已启动，未启动退出码 2）' | Write-Error
     exit 2
 }
 
@@ -92,11 +109,13 @@ foreach ($arg in $Checks) {
         'CHK-BUILD' { Invoke-NpmCheck 'CHK-BUILD' 'build' 'dist built' }
         'CHK-DEP' { Invoke-DepCheck }
         'CHK-UNIT' { Invoke-NpmCheck 'CHK-UNIT' 'test:unit' 'all spec passed' }
+        'CHK-API' { Invoke-ApiCheck }
         'all' {
             Invoke-NpmCheck 'CHK-LINT' 'lint' '0 errors'
             Invoke-NpmCheck 'CHK-BUILD' 'build' 'dist built'
             Invoke-DepCheck
             Invoke-NpmCheck 'CHK-UNIT' 'test:unit' 'all spec passed'
+            Invoke-ApiCheck
         }
         default {
             Write-Output "未知检查项: $arg"

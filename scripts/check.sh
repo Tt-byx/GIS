@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 统一自检入口（06-testing §3 契约：每条检查输出恰好一行摘要，详细日志入 scripts/.log/）。
-# 先行实现范围：CHK-LINT / CHK-BUILD / CHK-DEP（前端部分）/ CHK-UNIT。
-# CHK-IGS / CHK-API / CHK-DATA 为在线检查，由 R1（T-005）与联调期补全。
-# 退出码：0=全部 PASS；1=至少一个 FAIL；2=脚本自身异常或环境不可用。
+# 实现范围：CHK-LINT / CHK-BUILD / CHK-DEP（前端部分）/ CHK-UNIT / CHK-API（委托 scripts/check_api.py）。
+# CHK-IGS / CHK-DATA 为在线检查，由联调期补全。
+# 退出码：0=全部 PASS；1=至少一个 FAIL；2=脚本自身异常或环境不可用（含在线检查时服务未启动，见 T-06）。
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,6 +59,28 @@ check_build() {
 
 check_unit() {
   run_npm_check "CHK-UNIT" "test:unit" "all spec passed" || FINAL_EXIT=1
+}
+
+check_api() {
+  # 在线检查：委托 scripts/check_api.py（自打印一行 CHECK 摘要并写 .log/CHK-API.log）。
+  # 退出码透传：0=PASS；1=至少一项 FAIL；2=服务未启动/环境不可用（T-06，MUST NOT 报成代码失败）。
+  local py=""
+  if command -v python >/dev/null 2>&1; then
+    py=python
+  elif command -v python3 >/dev/null 2>&1; then
+    py=python3
+  fi
+  if [ -z "$py" ]; then
+    emit_result "CHK-API" "FAIL" "python 不存在，环境不可用"
+    FINAL_EXIT=2
+    return
+  fi
+  local code=0
+  PYTHONUTF8=1 "$py" "$ROOT/scripts/check_api.py" || code=$?
+  # 注意：不能用 `if ! cmd; then FINAL_EXIT=$?`，! 会把 $? 反转成 0
+  if [ "$code" -ne 0 ]; then
+    FINAL_EXIT=$code
+  fi
 }
 
 check_dep() {
@@ -125,7 +147,7 @@ check_dep() {
 
 usage() {
   echo "用法: scripts/check.sh <CHECK_ID>... | all" >&2
-  echo "可用: CHK-LINT CHK-BUILD CHK-DEP CHK-UNIT all" >&2
+  echo "可用: CHK-LINT CHK-BUILD CHK-DEP CHK-UNIT CHK-API all（CHK-API 需后端已启动，未启动退出码 2）" >&2
 }
 
 main() {
@@ -139,7 +161,8 @@ main() {
       CHK-BUILD) check_build ;;
       CHK-DEP) check_dep ;;
       CHK-UNIT) check_unit ;;
-      all) check_lint; check_build; check_dep; check_unit ;;
+      CHK-API) check_api ;;
+      all) check_lint; check_build; check_dep; check_unit; check_api ;;
       *) usage; exit 2 ;;
     esac
   done
