@@ -57,8 +57,21 @@ public class AccessibilityService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
 
-    @Value("${od.matrixPath:./data/od_matrix.csv}")
+    @Value("${od.matrixPath:./data/od/od_matrix.csv}")
     private String matrixPath;
+
+    /**
+     * 清洗数据目录（{@code facility_clean.csv} / {@code residential_clean.csv} 的父目录）。
+     *
+     * <p><b>不要再用 {@code matrixPath} 的父目录推</b>：矩阵在 {@code data/od/} 下，
+     * 而清洗表在 {@code data/clean/} 下，两者不是同一层。2026-12-01 R6 把
+     * {@code od.matrixPath} 从 {@code ./data/od_matrix.csv} 统一到
+     * {@code ./data/od/od_matrix.csv}（与 {@code OD_MATRIX_META.FILE_PATH} 对齐）后，
+     * 旧写法会去 {@code data/od/clean/} 找表，接口直接 2002。
+     * 与 {@code ServiceAreaService} 的 {@code igs.serviceArea.dataDir} 保持同一套约定。
+     */
+    @Value("${od.dataDir:./data}")
+    private String dataDir;
 
     /** 幂等缓存时长（小时）：A-25 要求相同 params 24h 内不产生新任务。 */
     @Value("${od.cacheHours:24}")
@@ -163,9 +176,9 @@ public class AccessibilityService {
         String districtCode = blankToNull(req.getDistrictCode());
 
         Path matrix = requireMatrix();
-        Path dataDir = matrix.getParent() == null ? Path.of(".") : matrix.getParent();
-        Path facilityFile = requireDataFile(dataDir.resolve("clean").resolve("facility_clean.csv"), "设施清洗表");
-        Path residentFile = requireDataFile(dataDir.resolve("clean").resolve("residential_clean.csv"), "居住点清洗表");
+        Path baseDir = resolveDir(dataDir);
+        Path facilityFile = requireDataFile(baseDir.resolve("clean").resolve("facility_clean.csv"), "设施清洗表");
+        Path residentFile = requireDataFile(baseDir.resolve("clean").resolve("residential_clean.csv"), "居住点清洗表");
 
         List<Facility> facilities = loadFacilities(facilityFile, categoryL2, districtCode);
         if (facilities.isEmpty()) {
@@ -177,8 +190,10 @@ public class AccessibilityService {
             throw new BizException(ErrorCode.DATA_NOT_READY);
         }
 
-        // A-25：相同 params 24h 内复用上一次成功结果，不再新建任务
-        String fingerprint = fingerprint(categoryL2, threshold, decay, districtCode);
+        // A-25：相同 params 24h 内复用上一次成功结果，不再新建任务；
+        // 指纹带数据版本，矩阵或清洗表重生成后旧缓存自动失效
+        String fingerprint = fingerprint(categoryL2, threshold, decay, districtCode,
+                dataVersion(matrix, facilityFile, residentFile));
         boolean capacityFallback = facilities.stream()
                 .anyMatch(f -> f.capacity() == null || f.capacity() == 0);
         AccessibilityResp cached = loadCache(fingerprint, decay, threshold, residents, capacityFallback);
@@ -308,6 +323,27 @@ public class AccessibilityService {
             }
         }
         return null;
+    }
+
+    /**
+     * 目录版 {@link #resolvePath}：找不到时原样返回，交由后续 {@code requireDataFile} 报 2002
+     * （日志里能看到具体缺哪个文件，比在这里静默兜底更有用）。
+     */
+    Path resolveDir(String configured) {
+        if (configured == null || configured.isBlank()) {
+            return Path.of(".");
+        }
+        Path path = Path.of(configured);
+        if (Files.isDirectory(path)) {
+            return path;
+        }
+        if (!path.isAbsolute()) {
+            Path parentRelative = Path.of("..").resolve(configured);
+            if (Files.isDirectory(parentRelative)) {
+                return parentRelative;
+            }
+        }
+        return path;
     }
 
     // ---------------------------------------------------------------- 装载
@@ -472,9 +508,23 @@ public class AccessibilityService {
 
     /**
      * 参数指纹：键排序后序列化，保证"同参数同指纹"。
-     * 只取真正影响结果的五项；{@code capacityField} 目前恒为 CAPACITY，仍显式入指纹，避免将来漏算。
+     * 只取真正影响结果的项；{@code capacityField} 目前恒为 CAPACITY，仍显式入指纹，避免将来漏算。
      */
     String fingerprint(String categoryL2, int threshold, Decay decay, String districtCode) {
+        return fingerprint(categoryL2, threshold, decay, districtCode, null);
+    }
+
+    /**
+     * 带数据版本的指纹。
+     *
+     * <p><b>为什么必须带</b>：A-25 的缓存键只看请求参数时，换了 OD 矩阵仍会命中上一版矩阵算出的分数
+     * （2026-12-01 R6 把 {@code od.matrixPath} 从 {@code ./data/od_matrix.csv} 切到
+     * {@code ./data/od/od_matrix.csv}，两份矩阵同一对 (fac,res) 的通行时间差 4 倍，
+     * 但居住点数都是 3041，仅比对点数发现不了）。
+     * 把矩阵与两张清洗表的大小+mtime 纳入指纹后，数据一换指纹即变，旧任务自然不再命中。
+     */
+    String fingerprint(String categoryL2, int threshold, Decay decay, String districtCode,
+                       String dataVersion) {
         Map<String, Object> canonical = new TreeMap<>();
         canonical.put("categoryL2", categoryL2);
         canonical.put("thresholdMinutes", threshold);
@@ -483,10 +533,26 @@ public class AccessibilityService {
         if (districtCode != null) {
             canonical.put("districtCode", districtCode);
         }
+        if (dataVersion != null && !dataVersion.isBlank()) {
+            canonical.put("dataVersion", dataVersion);
+        }
         try {
             return objectMapper.writeValueAsString(canonical);
         } catch (JsonProcessingException e) {
             throw new BizException(ErrorCode.SYSTEM_ERROR, e);
+        }
+    }
+
+    /** 数据版本标识：矩阵与两张清洗表的 {size@mtime}，任一文件重生成即变。 */
+    String dataVersion(Path matrix, Path facilityFile, Path residentFile) {
+        return "od[" + stamp(matrix) + "]fac[" + stamp(facilityFile) + "]res[" + stamp(residentFile) + "]";
+    }
+
+    private static String stamp(Path file) {
+        try {
+            return Files.size(file) + "@" + Files.getLastModifiedTime(file).toMillis();
+        } catch (IOException e) {
+            return "?";
         }
     }
 

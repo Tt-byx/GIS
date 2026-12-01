@@ -3,9 +3,13 @@ package com.example.gis.service;
 import com.example.gis.service.AccessibilityService.Computation;
 import com.example.gis.service.AccessibilityService.Decay;
 import com.example.gis.service.AccessibilityService.Link;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -101,5 +105,59 @@ class AccessibilityServiceTest {
     void binaryDecay() {
         assertThat(Decay.BINARY.factor(0, THRESHOLD)).isEqualTo(1.0);
         assertThat(Decay.BINARY.factor(THRESHOLD, THRESHOLD)).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("清洗表目录按 od.dataDir 解析，不随 od.matrixPath 漂移")
+    void dataDirShouldNotFollowMatrixPath() {
+        // 矩阵在 data/od/ 下、清洗表在 data/clean/ 下，两者的父目录不是同一层。
+        // 2026-12-01 od.matrixPath 统一到 ./data/od/od_matrix.csv 后，
+        // 若仍用 matrix.getParent() 推目录会去 data/od/clean/ 找表 → 2002。
+        AccessibilityService service = new AccessibilityService(null, null);
+
+        Path dir = service.resolveDir("./data");
+        assertThat(dir.resolve("clean").resolve("facility_clean.csv")).exists();
+        assertThat(dir.resolve("clean").resolve("residential_clean.csv")).exists();
+        // 矩阵可以换目录，清洗表路径不受影响
+        assertThat(dir.resolve("od").resolve("od_matrix.csv")).exists();
+    }
+
+    @Test
+    @DisplayName("od.dataDir 为空时回落当前目录，不抛异常")
+    void blankDataDirShouldFallbackToCwd() {
+        AccessibilityService service = new AccessibilityService(null, null);
+        assertThat(service.resolveDir("")).isEqualTo(Path.of("."));
+        assertThat(service.resolveDir(null)).isEqualTo(Path.of("."));
+    }
+
+    @Test
+    @DisplayName("指纹含数据版本：矩阵换了指纹就变，旧缓存不命中")
+    void fingerprintShouldIncludeDataVersion() {
+        AccessibilityService service = new AccessibilityService(null, new ObjectMapper());
+
+        String before = service.fingerprint("CHC", 10, Decay.GAUSSIAN, null, "od[9180419@1000]");
+        String after = service.fingerprint("CHC", 10, Decay.GAUSSIAN, null, "od[6857892@2000]");
+        assertThat(after).isNotEqualTo(before);
+        assertThat(after).contains("dataVersion");
+
+        // 不传数据版本时保持历史任务的指纹形态（无 dataVersion 键），
+        // 使「新版本首次调用必然重算、旧缓存自动失效」同时成立
+        assertThat(service.fingerprint("CHC", 10, Decay.GAUSSIAN, null)).doesNotContain("dataVersion");
+    }
+
+    @Test
+    @DisplayName("dataVersion 取自文件大小与 mtime，文件一变值就变")
+    void dataVersionShouldTrackFiles() throws IOException {
+        AccessibilityService service = new AccessibilityService(null, null);
+        Path tmp = Files.createTempFile("od_matrix", ".csv");
+        try {
+            Files.writeString(tmp, "facCode,resCode,minutes\n");
+            String v1 = service.dataVersion(tmp, tmp, tmp);
+            Files.writeString(tmp, "facCode,resCode,minutes\nF1,R1,3.5\n");
+            String v2 = service.dataVersion(tmp, tmp, tmp);
+            assertThat(v1).isNotEqualTo(v2);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 }
