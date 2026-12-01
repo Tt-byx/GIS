@@ -470,4 +470,60 @@ class IgsClientTest {
         assertThat(client.getBaseUrl()).isEqualTo("http://127.0.0.1:6163");
         assertThat(client.getMapDoc()).isEqualTo(MAP_DOC);
     }
+
+    // ============================================================ 8. 要素查询端点开关
+
+    @Nested
+    @DisplayName("igs.featureEndpoint")
+    class FeatureEndpoint {
+
+        private final String pageBody = "{\"features\":[{\"attributes\":"
+                + "{\"FAC_CODE\":\"420105-COM-POL-0001\",\"fid0\":\"7\",\"NAME\":\"x\"}}]}";
+
+        @Test
+        @DisplayName("默认走 MapServer，并按 outFields 白名单裁掉 fid0")
+        void shouldUseMapServerByDefault() throws IOException {
+            AtomicReference<String> path = new AtomicReference<>();
+            IgsClient client = startServer(ex -> {
+                path.set(ex.getRequestURI().getPath());
+                respond(ex, 200, ex.getRequestURI().getQuery().contains("returnCountOnly")
+                        ? "{\"count\":1}" : pageBody);
+            });
+
+            IgsClient.FeaturePage page = client.queryFeaturePage("0", "1=1", "FAC_CODE,NAME", null, 1, 10);
+
+            assertThat(path.get()).isEqualTo("/igs/rest/services/" + MAP_DOC + "/MapServer/0/query");
+            assertThat(page.total()).isEqualTo(1);
+            assertThat(page.rows()).hasSize(1);
+            assertThat(page.rows().get(0)).containsOnlyKeys("FAC_CODE", "NAME");
+        }
+
+        @Test
+        @DisplayName("featureEndpoint=feature 时回到 FeatureServer")
+        void shouldUseFeatureServerWhenConfigured() throws IOException {
+            AtomicReference<String> path = new AtomicReference<>();
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/", ex -> {
+                path.set(ex.getRequestURI().getPath());
+                respond(ex, 200, ex.getRequestURI().getQuery().contains("returnCountOnly")
+                        ? "{\"count\":1}" : pageBody);
+            });
+            server.start();
+            IgsClient client = newClient(server.getAddress().getPort(), 800, "feature");
+
+            client.queryFeaturePage("0", "1=1", "FAC_CODE", null, 1, 10);
+
+            assertThat(path.get()).isEqualTo("/igs/rest/services/" + MAP_DOC + "/FeatureServer/0/query");
+        }
+    }
+
+    private IgsClient newClient(int port, int timeoutMs, String featureEndpoint) {
+        IgsProperties props = new IgsProperties();
+        props.setIp("127.0.0.1");
+        props.setPort(port);
+        props.setMapDoc(MAP_DOC);
+        props.setTimeoutMs(timeoutMs);
+        props.setFeatureEndpoint(featureEndpoint);
+        return new IgsClient(props, mapper);
+    }
 }

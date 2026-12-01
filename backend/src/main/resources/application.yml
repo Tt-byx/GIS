@@ -22,6 +22,10 @@ igs:
   port: 6163
   mapDoc: wh_facility_main
   timeoutMs: 60000
+  # 要素查询端点：map=MapServer（默认）/ feature=FeatureServer。
+  # IGServer 10.7.10.10 的 FeatureServer 只接受单字段 outFields（多字段 400），
+  # 无法满足 24 字段契约，故默认走 MapServer（支持多字段+分页+count）。见 §12.6。
+  featureEndpoint: map
   # T-021 功能服务：网络分析（服务区分析）工作流。
   # 经 Manager 调用：POST http://<manager>/manager/workflow/execute，form：id=<serviceName>&parameters=[{key,value}...]
   # 注意：不要走 IGServer 直连 /igs/rest/mrfws/execute/{flowNo}——该端点忽略 netClsUrl，硬编码示例网络“武汉道路网”。

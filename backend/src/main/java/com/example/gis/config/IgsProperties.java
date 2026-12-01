@@ -15,4 +15,13 @@ public class IgsProperties {
     private int port;
     private String mapDoc;
     private int timeoutMs;
+
+    /**
+     * 要素查询端点：{@code map}（默认，走 MapServer）或 {@code feature}（走 FeatureServer）。
+     *
+     * <p>IGServer 10.7.10.10 的 FeatureServer 只接受单字段 {@code outFields}，
+     * 多字段一律 400，无法满足 24 字段契约；MapServer 支持多字段与分页，故默认走 map。
+     * 见 docs/服务发布清单.md §12.6。
+     */
+    private String featureEndpoint = "map";
 }

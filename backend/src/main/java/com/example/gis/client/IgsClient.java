@@ -44,6 +44,8 @@ public class IgsClient {
     private final ObjectMapper mapper;
     private final RestClient restClient;
     private final int timeoutMs;
+    /** 要素查询端点路径段：MapServer（默认）或 FeatureServer。 */
+    private final String featureServerName;
 
     /** 失败重试上限：最多重试 2 次（含首次共 3 次尝试），T-022 DoD。 */
     private static final int MAX_RETRIES = 2;
@@ -55,6 +57,8 @@ public class IgsClient {
         this.mapDoc = props.getMapDoc();
         this.mapper = mapper;
         this.timeoutMs = props.getTimeoutMs();
+        this.featureServerName = "feature".equalsIgnoreCase(props.getFeatureEndpoint())
+                ? "FeatureServer" : "MapServer";
 
         Duration timeout = Duration.ofMillis(props.getTimeoutMs());
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -161,15 +165,18 @@ public class IgsClient {
 
     /**
      * 要素图层的 query 端点。
-     * IGServer 遵循 Esri REST 规范，服务挂载在 {@code /igs/rest/services/{doc}/FeatureServer/{layerId}}，
-     * 与前端 Zondy {@code FeatureServer} 使用同一路径（frontend/src/core/serviceFactory.js）。
+     * 默认 {@code /igs/rest/services/{doc}/MapServer/{layerId}/query}；
+     * 配置 {@code igs.featureEndpoint=feature} 时切回 FeatureServer。
      *
-     * <p>历史坑：曾误用 {@code /igs/rest/mrcs/docs/{doc}/wh_facility/{id}/query}，
-     * 该路径不存在；{@code MapServer/{id}/query} 虽返回 200 但正文报「参数名: key」，
-     * 说明要素查询子资源只在 FeatureServer 下开放（见 docs/服务发布清单.md §2.2）。
+     * <p>为什么默认 MapServer：实测 IGServer 10.7.10.10 的 FeatureServer 只接受
+     * <b>单字段</b> {@code outFields}，任意多字段（含 {@code *}）返回 400，
+     * 与 {@code where=1=1} 组合必失败；MapServer 支持多字段、{@code orderByFields}、
+     * {@code resultOffset}/{@code resultRecordCount} 与 {@code returnCountOnly}（实测 count=5534）。
+     * MapServer 会忽略 {@code outFields} 返回全部字段，由 {@link #queryFeaturePage}
+     * 按白名单裁剪，仍不外泄 FID（A-05）。见 docs/服务发布清单.md §12.6。
      */
     private String featureLayerPath(String layerId) {
-        return baseUrl + "/igs/rest/services/" + mapDoc + "/FeatureServer/" + layerId;
+        return baseUrl + "/igs/rest/services/" + mapDoc + "/" + featureServerName + "/" + layerId;
     }
 
     /**
@@ -315,6 +322,9 @@ public class IgsClient {
         }
 
         List<Map<String, Object>> rows = new ArrayList<>(features.size());
+        // MapServer 会忽略 outFields 返回全部字段（含 fid0/objectid），
+        // 这里按白名单裁剪，保证内部字段不会流到 service 层（A-05）。
+        java.util.Set<String> allowed = whitelist(outFields);
         for (Object item : features) {
             if (!(item instanceof Map<?, ?> feature)) continue;
             Object attributes = feature.get("attributes");
@@ -322,11 +332,26 @@ public class IgsClient {
             Map<String, Object> upper = new java.util.LinkedHashMap<>(attrs.size() * 2);
             for (Map.Entry<?, ?> entry : attrs.entrySet()) {
                 if (entry.getKey() == null) continue;
-                upper.put(String.valueOf(entry.getKey()).toUpperCase(java.util.Locale.ROOT), entry.getValue());
+                String key = String.valueOf(entry.getKey()).toUpperCase(java.util.Locale.ROOT);
+                if (allowed != null && !allowed.contains(key)) continue;
+                upper.put(key, entry.getValue());
             }
             rows.add(upper);
         }
         return new FeaturePage(total, rows);
+    }
+
+    /** 解析 outFields 白名单；{@code null}/{@code *} 表示不过滤。 */
+    private static java.util.Set<String> whitelist(String outFields) {
+        if (outFields == null || outFields.isBlank() || "*".equals(outFields.trim())) {
+            return null;
+        }
+        java.util.Set<String> set = new java.util.HashSet<>();
+        for (String f : outFields.split(",")) {
+            String t = f.trim();
+            if (!t.isEmpty()) set.add(t.toUpperCase(java.util.Locale.ROOT));
+        }
+        return set;
     }
 
     // ============================================================== 网络分析（已迁出至 ManagerClient）

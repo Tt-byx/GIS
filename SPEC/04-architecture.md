@@ -330,6 +330,7 @@ backend/
 | `igs.port` | `6163` | IGServer 端口 |
 | `igs.mapDoc` | `wh_facility_main` | 地图文档（实际已发布文档名） |
 | `igs.timeoutMs` | `60000` | IGServer 调用超时 |
+| `igs.featureEndpoint` | `map` | 要素查询端点：`map`=MapServer（IGServer 10.7.10.10 的 FeatureServer 仅支持单字段 `outFields`，多字段 400），`feature`=FeatureServer |
 | `igs.serviceName` | `600366` | 网络分析功能服务流程号（T-021） |
 | `igs.serviceArea.roadGraph` | `./data/road/study_area_drive.graphml` | 服务区用路网图（与 `ROAD_NET` 同源） |
 | `igs.serviceArea.snapTolerance` | `0.005` | 中心点吸附容差（度） |
@@ -416,3 +417,4 @@ backend/
 |---|---|---|
 | 1.0.0 | 2026-10-21 | 初始发布：3 部署单元、依赖矩阵、目录树、配置源、启动顺序 |
 | 1.1.0 | 2026-11-29 | §5.2 补登 `igs.serviceName`、`igs.serviceArea.*`、`manager.*` 共 13 个配置键；`igs.mapDoc` 示例更正为 `wh_facility_main`（T-900 修订） |
+| 1.2.0 | 2026-12-01 | §5.2 补登 `igs.featureEndpoint`（默认 `map`，绕开 FeatureServer 单字段限制，见 docs/服务发布清单.md §12.6） |
