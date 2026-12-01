@@ -29,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * API-06 可达性分析（两步移动搜索法 2SFCA，SPEC/03-api-contract.md §8）。
@@ -58,6 +59,10 @@ public class AccessibilityService {
 
     @Value("${od.matrixPath:./data/od_matrix.csv}")
     private String matrixPath;
+
+    /** 幂等缓存时长（小时）：A-25 要求相同 params 24h 内不产生新任务。 */
+    @Value("${od.cacheHours:24}")
+    private int cacheHours;
 
     /** 距离衰减函数，公式唯一版本见契约 §8 规则 5。 */
     public enum Decay {
@@ -172,8 +177,19 @@ public class AccessibilityService {
             throw new BizException(ErrorCode.DATA_NOT_READY);
         }
 
+        // A-25：相同 params 24h 内复用上一次成功结果，不再新建任务
+        String fingerprint = fingerprint(categoryL2, threshold, decay, districtCode);
+        boolean capacityFallback = facilities.stream()
+                .anyMatch(f -> f.capacity() == null || f.capacity() == 0);
+        AccessibilityResp cached = loadCache(fingerprint, decay, threshold, residents, capacityFallback);
+        if (cached != null) {
+            log.info("可达性分析命中缓存 taskId={} categoryL2={} threshold={} decay={}",
+                    cached.getTaskId(), categoryL2, threshold, decay);
+            return cached;
+        }
+
         long start = System.currentTimeMillis();
-        String taskId = createTask(req);
+        String taskId = createTask(fingerprint);
         try {
             Map<String, Integer> facilityIndex = indexOf(facilities, Facility::code);
             Map<String, Integer> residentIndex = indexOf(residents, Resident::code);
@@ -183,7 +199,9 @@ public class AccessibilityService {
             double[] demands = residents.stream().mapToDouble(Resident::demand).toArray();
 
             Computation computation = computeScores(capacities, demands, links, threshold, decay);
-            double[] scores = computation.scores();
+            // 先把分数定到 4 位小数，再算统计与断点：
+            // ANALYSIS_RESULT 存的就是 4 位小数值，缓存命中时按库里值复算才不会与首次响应有差异。
+            double[] scores = roundAll(computation.scores());
             AccessibilityResp.Stats stats = summarize(scores, computation.capacityFallback());
             double[] breaks = BreaksUtil.naturalBreaks(scores);
 
@@ -450,15 +468,121 @@ public class AccessibilityService {
         return items;
     }
 
+    // ---------------------------------------------------------------- 幂等缓存
+
+    /**
+     * 参数指纹：键排序后序列化，保证"同参数同指纹"。
+     * 只取真正影响结果的五项；{@code capacityField} 目前恒为 CAPACITY，仍显式入指纹，避免将来漏算。
+     */
+    String fingerprint(String categoryL2, int threshold, Decay decay, String districtCode) {
+        Map<String, Object> canonical = new TreeMap<>();
+        canonical.put("categoryL2", categoryL2);
+        canonical.put("thresholdMinutes", threshold);
+        canonical.put("decay", decay.name());
+        canonical.put("capacityField", CAPACITY_FIELD);
+        if (districtCode != null) {
+            canonical.put("districtCode", districtCode);
+        }
+        try {
+            return objectMapper.writeValueAsString(canonical);
+        } catch (JsonProcessingException e) {
+            throw new BizException(ErrorCode.SYSTEM_ERROR, e);
+        }
+    }
+
+    /**
+     * 把任意 JSON 规范化成"键有序"的串，历史任务里存的是请求体原样，键序不同也要能比对。
+     * 同时抹平两处历史差异：{@code capacityField} 缺省视为 CAPACITY；{@code null} 值视同没有这个键。
+     */
+    private String canonicalJson(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Object> map = objectMapper.readValue(
+                    raw, objectMapper.getTypeFactory()
+                            .constructMapType(LinkedHashMap.class, String.class, Object.class));
+            if (map.get("capacityField") == null) {
+                map.put("capacityField", CAPACITY_FIELD);
+            }
+            map.values().removeIf(java.util.Objects::isNull);
+            return objectMapper.writeValueAsString(new TreeMap<>(map));
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 命中缓存则用库里的 {@code ANALYSIS_RESULT} 重建响应：{@code elapsedMs=0}、{@code taskId} 与原任务一致。
+     *
+     * <p>按 {@code residents} 的顺序重排，保证缓存结果与首次计算的结果**逐条同序**——
+     * 契约虽未规定结果顺序，但前端按下标配对图表与地图点位，顺序变了就是"同参数不同结果"。
+     * 居住点对不上（数据重跑过）说明旧快照作废，返回 null 走正常计算。
+     */
+    AccessibilityResp loadCache(String fingerprint, Decay decay, int threshold,
+                                List<Resident> residents, boolean capacityFallback) {
+        List<Map<String, Object>> tasks = jdbc.queryForList("""
+                SELECT TASK_ID, PARAMS_JSON FROM ANALYSIS_TASK
+                 WHERE TASK_TYPE = ? AND STATUS = 'SUCCESS'
+                   AND FINISH_TIME >= DATE_SUB(NOW(), INTERVAL ? HOUR)
+                 ORDER BY FINISH_TIME DESC
+                """, TASK_TYPE, cacheHours);
+        for (Map<String, Object> task : tasks) {
+            if (!fingerprint.equals(canonicalJson(String.valueOf(task.get("PARAMS_JSON"))))) {
+                continue;
+            }
+            String taskId = String.valueOf(task.get("TASK_ID"));
+            List<Map<String, Object>> rows = jdbc.queryForList("""
+                    SELECT UNIT_CODE, UNIT_NAME, LON, LAT, SCORE, LEVEL FROM ANALYSIS_RESULT
+                     WHERE TASK_ID = ? AND THRESHOLD = ?
+                    """, taskId, threshold);
+            Map<String, Map<String, Object>> byCode = new HashMap<>(rows.size() * 2);
+            for (Map<String, Object> row : rows) {
+                byCode.put(str(row.get("UNIT_CODE")), row);
+            }
+            if (byCode.size() != residents.size()) {
+                continue;
+            }
+
+            double[] scores = new double[residents.size()];
+            List<AccessibilityResp.Item> items = new ArrayList<>(residents.size());
+            boolean complete = true;
+            for (int i = 0; i < residents.size(); i++) {
+                Map<String, Object> row = byCode.get(residents.get(i).code());
+                if (row == null) {
+                    complete = false;
+                    break;
+                }
+                AccessibilityResp.Item item = new AccessibilityResp.Item();
+                item.setUnitCode(str(row.get("UNIT_CODE")));
+                item.setUnitName(str(row.get("UNIT_NAME")));
+                item.setLon(toDouble(row.get("LON")));
+                item.setLat(toDouble(row.get("LAT")));
+                item.setScore(decimal(row.get("SCORE")));
+                item.setLevel(toInt(row.get("LEVEL")));
+                scores[i] = item.getScore() == null ? 0 : item.getScore().doubleValue();
+                items.add(item);
+            }
+            if (!complete) {
+                continue;
+            }
+
+            AccessibilityResp resp = new AccessibilityResp();
+            resp.setTaskId(taskId);
+            resp.setElapsedMs(0);
+            resp.setDecay(decay.name());
+            resp.setStats(summarize(scores, capacityFallback));
+            resp.setBreaks(BreaksUtil.naturalBreaks(scores));
+            resp.setResults(items);
+            return resp;
+        }
+        return null;
+    }
+
     // ---------------------------------------------------------------- 落库
 
-    private String createTask(AccessibilityReq req) {
-        String paramsJson;
-        try {
-            paramsJson = objectMapper.writeValueAsString(req);
-        } catch (JsonProcessingException e) {
-            paramsJson = "{}";
-        }
+    private String createTask(String fingerprint) {
+        String paramsJson = fingerprint;
         String prefix = "AC-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + "-";
         for (int attempt = 0; attempt < 5; attempt++) {
             String maxTaskId = jdbc.query(
@@ -600,6 +724,49 @@ public class AccessibilityService {
 
     private static BigDecimal round(double value) {
         return BigDecimal.valueOf(value).setScale(SCALE, RoundingMode.HALF_UP);
+    }
+
+    /** 把分数数组统一落到 4 位小数：落库值 = 响应值 = 缓存复算值，三条路径必须完全一致。 */
+    private static double[] roundAll(double[] values) {
+        double[] rounded = new double[values.length];
+        for (int i = 0; i < values.length; i++) {
+            rounded[i] = round(values[i]).doubleValue();
+        }
+        return rounded;
+    }
+
+    private static String str(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static double toDouble(Object value) {
+        if (value instanceof Number n) {
+            return n.doubleValue();
+        }
+        if (value == null || String.valueOf(value).isBlank()) {
+            return 0;
+        }
+        return Double.parseDouble(String.valueOf(value).trim());
+    }
+
+    private static int toInt(Object value) {
+        if (value instanceof Number n) {
+            return n.intValue();
+        }
+        if (value == null || String.valueOf(value).isBlank()) {
+            return 1;
+        }
+        return Integer.parseInt(String.valueOf(value).trim());
+    }
+
+    private static BigDecimal decimal(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof BigDecimal bd) {
+            return bd;
+        }
+        return round(toDouble(value));
     }
 
     private static String blankToNull(String value) {
