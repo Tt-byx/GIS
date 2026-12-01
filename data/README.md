@@ -38,8 +38,7 @@ GIS/data/
 │       ├── transit_routes.gpkg    # 公交/地铁运营线路
 │       └── transit_service_buffers.gpkg # 500m/800m 空间服务区缓冲区
 ├── od/                            # OD 成本矩阵专题
-│   └── od_matrix.csv              # 设施-居住点路网耗时成本矩阵 (facCode, resCode, minutes)
-├── od_matrix.csv                  # 目标项目根级就位文件 (支撑 HealthService 探测)
+│   └── od_matrix.csv              # 设施-居住点路网耗时成本矩阵 (facCode, resCode, minutes)，唯一生效版本
 ├── raster/                        # 连续空间栅格表面 (GeoTIFF, LZW 无损压缩, EPSG:4326)
 │   ├── kde_edu.tif                # 教育设施核密度估算连续表面 (30m, 1000m 带宽)
 │   ├── kde_med.tif                # 医疗设施核密度估算连续表面 (30m, 1000m 带宽)
@@ -82,4 +81,4 @@ GIS/data/
 | `SPEC-KD` | 设施核密度栅格连续表面 | 5 大类设施核密度栅格 (EPSG:4326) | 5 幅 GeoTIFF 齐备，30m 分辨率 | **PASS** |
 | `SPEC-CV` | 生活圈达标率预计算 | 覆盖率与达标率预计算入库 | 360 条记录已就绪 (15min 阈值) | **PASS** |
 | `DB-SEED` | 数据库种子数据完备性 | 包含青山区(420107)修正与街道字典 | 青山区正确就位，36 街道字典齐备 | **PASS** |
-| `API-08` | 系统健康探活 | od.matrixPath 文件可读 | `data/od_matrix.csv` 就位 | **LOADED** |
+| `API-08` | 系统健康探活 | od.matrixPath 文件可读 | `data/od/od_matrix.csv` 就位 | **LOADED** |

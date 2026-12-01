@@ -7,12 +7,13 @@
   - 路网：data/road/road_clean.gpkg（EPSG:32650），权值取 ROAD.LENGTH_M（米）；
   - 拓扑：端点捏合，2 m 网格合并（对应 MapGIS 网络类捕捉半径 1.5e-5°≈1.7 m、端点策略）；
   - 步行速度：ROAD.WALK_SPEED = 75 m/min，minutes = 路径长度(m) / 75；
-  - 截断：只保留 t <= 15 min（1125 m）的 OD 对。API-06 的 2SFCA 阈值只允许 5/10/15，
-    超过 15 min 的对本来就会被丢弃，故按最大阈值截断（行数远小于 5534×3041，见《建库记录》）；
+  - 截断：默认保留 t <= 30 min（2250 m）。API-06 的 2SFCA 阈值只允许 5/10/15，
+    截断取最大阈值的 2 倍：既完整覆盖 5/10/15（以及后续 20/30 扩展），又避免全量
+    16,828,894 对把文件撑到数百 MB；可用 --max-minutes 调整；
   - 接入：设施/居住点投影到最近路网线，垂距计入步行成本；同一路段上的两点经端点绕行（略保守）。
 
 用法：
-  python data-scripts/05_build_od.py [--out data/od/od_matrix.csv]
+  python data-scripts/05_build_od.py [--out data/od/od_matrix.csv] [--max-minutes 30]
 """
 import argparse
 import sys
@@ -27,8 +28,7 @@ from scipy.sparse.csgraph import dijkstra
 from shapely.strtree import STRtree
 
 SPEED_M_PER_MIN = 75.0
-MAX_MINUTES = 15.0
-MAX_METERS = SPEED_M_PER_MIN * MAX_MINUTES  # 1125 m
+DEFAULT_MAX_MINUTES = 30.0
 SNAP_GRID_M = 2.0
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,7 +84,11 @@ def main():
     ap.add_argument("--road", default=str(ROOT / "data" / "road" / "road_clean.gpkg"))
     ap.add_argument("--facility", default=str(ROOT / "data" / "clean" / "facility_clean.csv"))
     ap.add_argument("--residential", default=str(ROOT / "data" / "clean" / "residential_clean.csv"))
+    ap.add_argument("--max-minutes", type=float, default=DEFAULT_MAX_MINUTES,
+                    help="保留的最大步行时间（分钟），默认 30")
     args = ap.parse_args()
+    max_minutes = float(args.max_minutes)
+    max_meters = SPEED_M_PER_MIN * max_minutes
 
     t0 = time.time()
     roads = gpd.read_file(args.road).to_crs(32650)
@@ -131,14 +135,14 @@ def main():
     out = []
     unreachable = 0
     for i in range(len(res)):
-        dist = dijkstra(graph, directed=False, indices=res_offset + i, limit=MAX_METERS)
+        dist = dijkstra(graph, directed=False, indices=res_offset + i, limit=max_meters)
         d = dist[fac_nodes]
         mask = np.isfinite(d)
         if not mask.any():
             unreachable += 1
             continue
         totals = d[mask]
-        keep = totals <= MAX_METERS
+        keep = totals <= max_meters
         if not keep.any():
             unreachable += 1
             continue
@@ -153,7 +157,7 @@ def main():
     df.sort_values(["facCode", "resCode"], inplace=True, kind="mergesort")
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.out, index=False, encoding="utf-8", float_format="%.2f")
-    print(f"[5/5] 写出 {args.out}：{len(df)} 行；无 15 min 内设施的居住点 {unreachable} 个；"
+    print(f"[5/5] 写出 {args.out}：{len(df)} 行；无 {max_minutes:g} min 内设施的居住点 {unreachable} 个；"
           f"minutes {df.minutes.min():.2f}–{df.minutes.max():.2f}；耗时 {time.time()-t0:.1f}s", flush=True)
     return 0
 
