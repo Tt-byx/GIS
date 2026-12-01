@@ -8,6 +8,7 @@ import { getMap } from '@/core/mapInstance'
 import { getLayer } from '@/core/layerRegistry'
 import { eventBus, EVENTS } from '@/core/eventBus'
 import { useMapStore } from '@/stores/mapStore'
+import { applyLayerOpacity } from '@/core/layerOpacity'
 
 /**
  * 将单图层显隐同步到底层与事件（FR-M1-05 处理规则 5）。
@@ -32,6 +33,8 @@ export function toggleLayer(layerId, visible) {
 
 /**
  * 设置图层透明度（FR-M1-05 处理规则 3：底图不支持）。
+ * 设施点是 `L.geoJSON`（FeatureGroup），没有 `setOpacity`，必须走 opacity.js 的能力降级链，
+ * 否则只改 store 不改地图（缺陷 D-1）。
  * @param {string} layerId 图层标识
  * @param {number} opacity 0..1
  */
@@ -40,9 +43,8 @@ export function changeOpacity(layerId, opacity) {
   store.setLayerOpacity(layerId, opacity)
 
   const layer = getLayer(layerId)
-  if (layer && typeof layer.setOpacity === 'function') {
-    layer.setOpacity(store.getLayerById(layerId).opacity)
-  }
+  const item = store.getLayerById(layerId)
+  applyLayerOpacity(layer, item ? item.opacity : opacity)
 }
 
 /**
@@ -64,7 +66,9 @@ export function reorderLayers(orderedIds) {
 }
 
 /**
- * 批量应用 store 图层状态（集成期由 initMap 调用一次）。
+ * 批量应用 store 图层状态（集成期由 initMap / 数据装载后调用一次）。
+ * 显隐与透明度一起下发：设施图层是后于 initMap 登记的（D-3 装配顺序），
+ * 只同步显隐会让图层树上的滑块值与地图实况脱节（D-1 的另一半）。
  */
 export function applyLayerState() {
   const store = useMapStore()
@@ -73,6 +77,7 @@ export function applyLayerState() {
       return
     }
     toggleLayer(item.id, item.visible)
+    applyLayerOpacity(getLayer(item.id), item.opacity)
   })
 }
 
