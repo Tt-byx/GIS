@@ -126,6 +126,42 @@ describe('FR-M4-04 2SFCA 可达性分析与可视化', () => {
     ).rejects.toThrow('非法阈值: 20，仅允许 5/10/15 分钟')
   })
 
+  it('AC-M4-04-5: 请求体只发契约字段名（threshold / decayType 旧拼写不再发）', async () => {
+    fetchAccessibilityMock.mockResolvedValue({
+      taskId: 'AC-005',
+      decay: 'GAUSSIAN',
+      breaks: [0, 0.2, 0.4, 0.6, 0.8, 1.0],
+      stats: { min: 0, max: 1, mean: 0.5, p50: 0.5 },
+      results: [],
+    })
+
+    await runAccessibility({
+      categoryL1: 'MED',
+      categoryL2: 'CHC',
+      thresholdMinutes: 15,
+      decay: 'GAUSSIAN',
+      districtCode: '420107',
+    })
+
+    const payload = fetchAccessibilityMock.mock.calls[0][0]
+    expect(Object.keys(payload).sort()).toEqual([
+      'categoryL2',
+      'decay',
+      'districtCode',
+      'thresholdMinutes',
+    ])
+    expect(payload).toMatchObject({
+      categoryL2: 'CHC',
+      thresholdMinutes: 15,
+      decay: 'GAUSSIAN',
+      districtCode: '420107',
+    })
+    // 契约里没有这三个键，多发了会让「前端发的」和「契约写的」漂移
+    expect(payload).not.toHaveProperty('categoryL1')
+    expect(payload).not.toHaveProperty('threshold')
+    expect(payload).not.toHaveProperty('decayType')
+  })
+
   it('渲染可达性点图层并支持半径随 level 递增', () => {
     const addLayerMock = vi.fn()
     const addToMock = vi.fn()

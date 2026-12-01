@@ -34,12 +34,18 @@ export function formatBreakLabels(breaks = []) {
 
 /**
  * 运行 2SFCA 可达性分析
+ *
+ * 请求体严格按契约 §8 只发 5 个字段（categoryL2 / thresholdMinutes / decay /
+ * capacityField / districtCode）。categoryL1 只是本地展示用的类目标签，契约里没有这个
+ * 入参，绝不能塞进请求体——多了后端虽会忽略，但会让「前端发的」和「契约写的」漂移。
+ *
  * @param {object} params
- * @param {string} [params.categoryL1] 设施大类编码
- * @param {string} [params.categoryL2] 设施中类编码
- * @param {number} params.thresholdMinutes 阈值分钟数 (5/10/15)
- * @param {string} [params.decay='GAUSSIAN'] 衰减函数类型
- * @param {string} [params.capacityField='CAPACITY'] 规模字段
+ * @param {string} [params.categoryL1='MED'] 设施大类编码（仅本地展示，不发请求）
+ * @param {string} [params.categoryL2='CHC'] 设施中类编码
+ * @param {number} [params.thresholdMinutes=15] 阈值分钟数 (5/10/15)
+ * @param {string} [params.decay='GAUSSIAN'] 衰减函数类型 GAUSSIAN/LINEAR/BINARY
+ * @param {string} [params.capacityField] 规模字段，契约默认 CAPACITY
+ * @param {string} [params.districtCode] 限定行政区
  * @returns {Promise<object>} 分析结果与面板统计对象
  */
 export async function runAccessibility({
@@ -47,6 +53,7 @@ export async function runAccessibility({
   categoryL2 = 'CHC',
   thresholdMinutes = 15,
   decay = 'GAUSSIAN',
+  capacityField,
   districtCode,
 } = {}) {
   // 校验阈值是否合法（DoD 3）
@@ -56,13 +63,16 @@ export async function runAccessibility({
   }
 
   try {
-    const data = await fetchAccessibility({
-      categoryL1,
+    // 字段名一律用契约名：threshold/decayType 是旧拼写，后端已不再兼容
+    const payload = {
       categoryL2,
-      threshold: numThreshold,
-      decayType: decay,
-      districtCode,
-    })
+      thresholdMinutes: numThreshold,
+      decay,
+    }
+    if (capacityField) payload.capacityField = capacityField
+    if (districtCode) payload.districtCode = districtCode
+
+    const data = await fetchAccessibility(payload)
 
     const breaks = data.breaks || []
     const classCount = Math.max(0, breaks.length - 1)

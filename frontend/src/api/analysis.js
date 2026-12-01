@@ -25,11 +25,12 @@ export async function fetchServiceArea(params) {
 /**
  * API-06 2SFCA 可达性分析 (POST /api/v1/analysis/accessibility)
  * @param {object} params
- * @param {string} params.categoryL1 设施大类编码（必填）
- * @param {number} params.threshold 分钟阈值 5/10/15（必填）
- * @param {string} [params.decayType='GAUSSIAN'] 衰减函数类型 BINARY/LINEAR/GAUSSIAN
+ * @param {string} params.categoryL2 设施中类编码（必填）
+ * @param {number} params.thresholdMinutes 分钟阈值 5/10/15（必填）
+ * @param {string} params.decay 衰减函数类型 GAUSSIAN/LINEAR/BINARY（必填）
+ * @param {string} [params.capacityField='CAPACITY'] 供给量字段
  * @param {string} [params.districtCode] 限定行政区
- * @returns {Promise<object>} { taskId, elapsedMs, points, breaks, summary }
+ * @returns {Promise<object>} { taskId, elapsedMs, decay, stats, breaks, results }
  */
 export async function fetchAccessibility(params) {
   const data = await http.post('/analysis/accessibility', params, {
