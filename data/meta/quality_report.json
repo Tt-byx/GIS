@@ -1,0 +1,168 @@
+{
+  "row_count": 5534,
+  "checks": [
+    {
+      "id": "DG-01",
+      "name": "五类设施均非空",
+      "pass": true,
+      "value": "5/5 类非空",
+      "target": "每类 COUNT > 0",
+      "detail": "EDU=897；MED=1691；CUL=1698；WEL=115；COM=1133"
+    },
+    {
+      "id": "DG-02",
+      "name": "FAC_CODE 全局唯一",
+      "pass": true,
+      "value": "5534/5534 唯一",
+      "target": "重复数 = 0",
+      "detail": "重复 0 个"
+    },
+    {
+      "id": "DG-03",
+      "name": "LON/LAT 在合理范围",
+      "pass": true,
+      "value": "5534/5534 在范围内",
+      "target": "113.5<LON<115.5 且 29.5<LAT<31.5",
+      "detail": "越界 0 条"
+    },
+    {
+      "id": "DG-04",
+      "name": "坐标系为 CGCS2000",
+      "pass": true,
+      "value": "CGCS2000",
+      "target": "元数据检查",
+      "detail": "元数据：CGCS2000（与 WGS84 厘米级一致，见 data/meta/crs.md）"
+    },
+    {
+      "id": "DG-05",
+      "name": "DISTRICT_CODE 无空值",
+      "pass": true,
+      "value": "5534/5534 非空",
+      "target": "空值数 = 0",
+      "detail": "空值 0 条"
+    },
+    {
+      "id": "DG-06",
+      "name": "CAT_L2 均在字典中",
+      "pass": true,
+      "value": "5534/5534 匹配",
+      "target": "未匹配数 = 0",
+      "detail": "未匹配 0 条"
+    },
+    {
+      "id": "DQ-01",
+      "name": "必填字段完整率",
+      "pass": true,
+      "value": "最低 FAC_CODE 100.00%",
+      "target": "≥ 99.9%",
+      "detail": "FAC_CODE=100.00%；NAME=100.00%；CAT_L1=100.00%；CAT_L2=100.00%；DISTRICT_CODE=100.00%；LON=100.00%；LAT=100.00%"
+    },
+    {
+      "id": "DQ-02",
+      "name": "名称+坐标重复",
+      "pass": true,
+      "value": "0 组重复",
+      "target": "0 组",
+      "detail": "疑似重复组 0 组"
+    },
+    {
+      "id": "DQ-03",
+      "name": "点位落在所属区界内",
+      "pass": true,
+      "value": "100.00%",
+      "target": "≥ 99%",
+      "detail": "区外 0 条"
+    },
+    {
+      "id": "DQ-04",
+      "name": "大类与中类归属一致",
+      "pass": true,
+      "value": "5534/5534 一致",
+      "target": "不一致数 = 0",
+      "detail": "不一致 0 条"
+    },
+    {
+      "id": "DQ-05",
+      "name": "STREET_CODE 完整率",
+      "pass": true,
+      "value": "100.000%",
+      "target": "空值率 < 5%",
+      "detail": "空值 0 条（0.000%）"
+    },
+    {
+      "id": "DQ-06",
+      "name": "可选属性填充率（统计项）",
+      "pass": true,
+      "value": "仅统计",
+      "target": "不设阈值",
+      "detail": "CAPACITY=38.9%；AREA=0.0%；LEVEL=38.9%；ADDRESS=100.0%；COMMUNITY=0.0%"
+    },
+    {
+      "id": "DQ-07",
+      "name": "置信度分布（LOW 占比）",
+      "pass": true,
+      "value": "LOW 0.00%",
+      "target": "≤ 5%",
+      "detail": "高=5534"
+    },
+    {
+      "id": "DQ-08",
+      "name": "来源可溯源",
+      "pass": true,
+      "value": "5534/5534 有来源",
+      "target": "缺来源数 = 0",
+      "detail": "缺来源 0 条"
+    }
+  ],
+  "metrics": {
+    "inside_ratio": 1.0,
+    "optional_fill": {
+      "CAPACITY": 0.3892,
+      "AREA": 0.0,
+      "LEVEL": 0.3892,
+      "ADDRESS": 1.0,
+      "COMMUNITY": 0.0
+    },
+    "confidence": {
+      "高": 5534
+    },
+    "l1_count": {
+      "MED": 1691,
+      "COM": 1133,
+      "EDU": 897,
+      "CUL": 1698,
+      "WEL": 115
+    },
+    "l2_count": {
+      "PRK": 799,
+      "HSP": 544,
+      "HGE": 532,
+      "POL": 511,
+      "FIT": 498,
+      "STA": 482,
+      "CLN": 424,
+      "PRI": 386,
+      "KIN": 346,
+      "STD": 160,
+      "MUS": 148,
+      "SVC": 140,
+      "JUN": 138,
+      "CHC": 84,
+      "LIB": 73,
+      "CHS": 55,
+      "NUR": 52,
+      "HTM": 52,
+      "DIS": 42,
+      "CCC": 20,
+      "VOC": 16,
+      "DAY": 12,
+      "SEN": 11,
+      "CAR": 9
+    },
+    "district_count": {
+      "武昌区": 2552,
+      "汉阳区": 1959,
+      "青山区": 1023
+    }
+  }
+}
