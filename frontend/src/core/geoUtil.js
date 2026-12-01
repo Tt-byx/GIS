@@ -3,7 +3,7 @@
  * 距离/面积 MUST 用 Turf.js 球面计算（FR-M1-04），禁止平面欧氏近似。
  * 坐标统一为 CGCS2000 经纬度（EPSG:4490），[经度, 纬度] 顺序。
  */
-import { distance, area, point, lineString } from '@turf/turf'
+import { area, length, point, lineString } from '@turf/turf'
 
 /**
  * 判断坐标是否为合法经纬度。
@@ -33,6 +33,9 @@ export function formatCoordinate(value) {
 
 /**
  * 计算球面折线长度（FR-M1-04）。
+ * MUST 用 turf `length`（逐段球面距离求和）：`distance` 只接受**两个点**，
+ * 传 LineString 会直接抛「coord must be GeoJSON Point or an Array of numbers」，
+ * 测距一旦有第 2 个点就崩。
  * @param {Array<Array<number>>} coords 坐标数组 [[lon,lat], ...]
  * @returns {number} 长度（米）
  */
@@ -40,7 +43,7 @@ export function measureLength(coords) {
   if (!Array.isArray(coords) || coords.length < 2) {
     return 0
   }
-  return distance(lineString(coords), { units: 'meters' })
+  return length(lineString(coords), { units: 'meters' })
 }
 
 /**
