@@ -9,7 +9,12 @@
 import * as turf from '@turf/turf'
 import { createFeatureServer, createQueryPolygon } from '@/core/serviceFactory'
 import { getMap } from '@/core/mapInstance'
-import { registerLayer, removeFromMap } from '@/core/layerRegistry'
+import { registerLayer, removeFromMap, getLayer } from '@/core/layerRegistry'
+import { applyLayerOpacity } from '@/core/layerOpacity'
+import { FACILITY_LAYER_IDS } from './facilityData'
+
+/** 查询高亮期间其它设施层的透明度（把注意力让给命中结果） */
+const DIM_OPACITY = 0.25
 import { eventBus, EVENTS } from '@/core/eventBus'
 import { LAYERS } from '@/config'
 
@@ -282,6 +287,56 @@ export async function queryByClick(options) {
   }
   const visible = list.slice(0, CLICK_SELECT_MAX)
   return { total: list.length, list: visible }
+}
+
+/**
+ * 属性查询结果高亮（FR-M2-01）：在地图上用橙色圆环标出本条查询命中的设施。
+ * 与框选/周边共用 query-highlight 图层，重复调用先清旧层（幂等）。
+ * @param {Array<{lon: number, lat: number, name?: string}>} list 当前页查询结果
+ * @returns {{count: number, bounds: object | null}} 高亮点数与外包框（供缩放用）
+ */
+export function highlightFacilities(list) {
+  const map = getMap()
+  if (!map) {
+    return { count: 0, bounds: null }
+  }
+  removeFromMap(HIGHLIGHT_LAYER_ID)
+  for (const id of FACILITY_LAYER_IDS) {
+    const target = getLayer(id)
+    if (target) applyLayerOpacity(target, 1)
+  }
+  const points = (list || []).filter(
+    (item) => Number.isFinite(item.lon) && Number.isFinite(item.lat),
+  )
+  if (points.length === 0) {
+    return { count: 0, bounds: null }
+  }
+  // 双层样式：外层白色描边做光晕，内层红环填充；在 5000+ 彩色点位里仍能一眼分辨
+  // 扁平放进一个 featureGroup（不要嵌套 layerGroup，否则 getBounds 取不到坐标）：
+  // 每个点两个 circleMarker —— 外层白色光晕 + 内层红环，在密集点位里仍能一眼分辨
+  const marks = []
+  for (const item of points) {
+    const latlng = [item.lat, item.lon]
+    marks.push(
+      L.circleMarker(latlng, {
+        radius: 20, color: '#FFFFFF', weight: 7, opacity: 1,
+        fill: false, interactive: false,
+      }),
+      L.circleMarker(latlng, {
+        radius: 12, color: '#FF3B30', weight: 4, opacity: 1,
+        fillColor: '#FF3B30', fillOpacity: 0.55, interactive: false,
+      }).bindTooltip(item.name || '', { direction: 'top', offset: [0, -10] }),
+    )
+  }
+  const layer = L.featureGroup(marks)
+  layer.addTo(map)
+  registerLayer(HIGHLIGHT_LAYER_ID, layer)
+  // 压暗其它设施点，命中结果才跳得出来
+  for (const id of FACILITY_LAYER_IDS) {
+    const target = getLayer(id)
+    if (target) applyLayerOpacity(target, DIM_OPACITY)
+  }
+  return { count: points.length, bounds: layer.getBounds() }
 }
 
 /**

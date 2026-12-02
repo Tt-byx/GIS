@@ -7,6 +7,7 @@ export {
   searchNearby,
   queryByClick,
   clearGeometry,
+  highlightFacilities,
   mapGdbFeature,
   GDB_TO_JSON,
   EMPTY_NEARBY_TEXT,

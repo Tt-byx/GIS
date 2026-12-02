@@ -20,7 +20,7 @@ import LayerTree from '@/components/LayerTree.vue'
 import MapLegend from '@/components/MapLegend.vue'
 import PanelShell from '@/components/PanelShell.vue'
 import ChartPanel from '@/components/ChartPanel.vue'
-import { searchByAttr, flyToFeature, suggest, queryByClick, queryByGeometry, searchNearby, clearGeometry, EMPTY_RESULT_TEXT, EMPTY_NEARBY_TEXT } from '@/modules/query'
+import { searchByAttr, flyToFeature, suggest, queryByClick, queryByGeometry, searchNearby, clearGeometry, highlightFacilities, EMPTY_RESULT_TEXT, EMPTY_NEARBY_TEXT } from '@/modules/query'
 import { loadFacilityLayers, getCachedFacilities } from '@/modules/query'
 import { assemblePanelRows } from '@/modules/query/detailPanel'
 import { useFilterStore } from '@/stores/filterStore'
@@ -235,9 +235,19 @@ async function handleSearch({ locate = true, resetPage = true } = {}) {
     const res = await searchByAttr()
     searchResults.value = res.list || []
     resultTotal.value = res.total
-    // 命中后定位到首个结果：否则有结果但地图不动，用户看不出查到的设施在哪
-    if (locate && searchResults.value.length > 0) {
-      flyToFeature(searchResults.value[0])
+    // 命中后在地图上高亮本页结果，否则 5000+ 点里分不清哪几个是查到的
+    const hl = highlightFacilities(searchResults.value)
+    if (hl.count > 0 && resultTotal.value > hl.count) {
+      ElMessage.success(`本页 ${hl.count} 条已在地图上标出，共 ${resultTotal.value} 条`)
+    }
+    // 命中后把视野对准结果：多个结果缩放到全部可见，单个结果 flyTo 定位
+    if (locate && hl.count > 0) {
+      const activeMap = getMap()
+      if (hl.count > 1 && activeMap && hl.bounds && hl.bounds.isValid()) {
+        activeMap.fitBounds(hl.bounds, { padding: [48, 48], maxZoom: 15 })
+      } else {
+        flyToFeature(searchResults.value[0])
+      }
     }
   } catch (err) {
     console.error('检索失败:', err)
