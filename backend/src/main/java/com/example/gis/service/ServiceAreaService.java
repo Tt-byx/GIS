@@ -90,9 +90,16 @@ public class ServiceAreaService {
     @Value("${igs.serviceArea.snapTolerance:0.005}")
     private double snapTolerance;
 
-    /** 路网图（OSMnx GraphML），与 IGServer 网络类 ROAD_NET 同源。 */
+    /** 车行路网图（OSMnx GraphML），与 IGServer 网络类 ROAD_NET 同源。 */
     @Value("${igs.serviceArea.roadGraph:./data/road/study_area_drive.graphml}")
     private String roadGraphPath;
+
+    /**
+     * 步行路网图（OSMnx network_type=walk）。车行图里没有人行道/步行街/天桥/楼梯，
+     * 用它算步行服务区等于"沿车行道步行"，所以步行模式必须切到这张图。
+     */
+    @Value("${igs.serviceArea.roadGraphWalk:./data/road/study_area_walk.graphml}")
+    private String roadGraphWalkPath;
 
     @Value("${igs.serviceArea.walkSpeedKmh:4.8}")
     private double walkSpeedKmh;
@@ -108,8 +115,10 @@ public class ServiceAreaService {
     @Value("${igs.serviceArea.cellM:20}")
     private double cellMeters;
 
-    /** 路网图只加载一次：算术开销可忽略，解析 7 MB GraphML 才是主要成本。 */
+    /** 路网图只加载一次：算术开销可忽略，解析 MB 级 GraphML 才是主要成本。 */
     private volatile RoadGraph roadGraph;
+    /** 步行路网图（懒加载，与车行图各自独立）。 */
+    private volatile RoadGraph roadGraphWalk;
 
     /** 居住点，覆盖判定只需平面坐标 + 展示字段。 */
     public record Point(String code, String name, String streetCode, double lon, double lat) {
@@ -149,8 +158,8 @@ public class ServiceAreaService {
         long start = System.currentTimeMillis();
         String taskId = createTask(fingerprint);
         try {
-            RoadGraph graph = graph();
             boolean walk = !"DRIVE".equalsIgnoreCase(req.getTravelMode());
+            RoadGraph graph = graphFor(walk);
             int[] sources = snapCenters(graph, facilities);
             // 一次多源 Dijkstra 求出所有设施到各节点的最小通行代价（秒），再按阈值取可达边。
             double[] dist = graph.shortestPaths(sources, walk ? walkSpeedKmh : 0, driveSpeedKmh);
@@ -225,33 +234,44 @@ public class ServiceAreaService {
         return sorted;
     }
 
-    /** 惰性加载路网图；文件缺失按“路网未就绪”抛 2002。 */
-    private RoadGraph graph() {
-        RoadGraph cached = roadGraph;
+    /**
+     * 按出行方式取路网图：步行用 walk 图（含人行道、步行街、天桥、楼梯），车行用 drive 图。
+     * 文件缺失按“路网未就绪”抛 2002。
+     */
+    private RoadGraph graphFor(boolean walk) {
+        RoadGraph cached = walk ? roadGraphWalk : roadGraph;
         if (cached != null) {
             return cached;
         }
         synchronized (this) {
-            if (roadGraph == null) {
-                Path path = Path.of(roadGraphPath);
-                if (!Files.isRegularFile(path)) {
-                    // 按 04-architecture §6 后端工作目录为 backend/，而路网图在仓库根 data/ 下
-                    Path relativeToParent = Path.of("..").resolve(Path.of(roadGraphPath));
-                    if (Files.isRegularFile(relativeToParent)) {
-                        path = relativeToParent;
-                    } else {
-                        log.warn("路网图不存在 path={}", path.toAbsolutePath());
-                        throw new BizException(ErrorCode.DATA_NOT_READY);
-                    }
-                }
-                try {
-                    roadGraph = RoadGraph.load(path);
-                } catch (Exception e) {
-                    log.warn("路网图加载失败 path={}: {}", path, e.getMessage());
-                    throw new BizException(ErrorCode.DATA_NOT_READY, e);
+            cached = walk ? roadGraphWalk : roadGraph;
+            if (cached != null) {
+                return cached;
+            }
+            String configured = walk ? roadGraphWalkPath : roadGraphPath;
+            Path path = Path.of(configured);
+            if (!Files.isRegularFile(path)) {
+                // 按 04-architecture §6 后端工作目录为 backend/，而路网图在仓库根 data/ 下
+                Path relativeToParent = Path.of("..").resolve(Path.of(configured));
+                if (Files.isRegularFile(relativeToParent)) {
+                    path = relativeToParent;
+                } else {
+                    log.warn("路网图不存在 mode={} path={}", walk ? "WALK" : "DRIVE", path.toAbsolutePath());
+                    throw new BizException(ErrorCode.DATA_NOT_READY);
                 }
             }
-            return roadGraph;
+            try {
+                cached = RoadGraph.load(path);
+            } catch (Exception e) {
+                log.warn("路网图加载失败 mode={} path={}: {}", walk ? "WALK" : "DRIVE", path, e.getMessage());
+                throw new BizException(ErrorCode.DATA_NOT_READY, e);
+            }
+            if (walk) {
+                roadGraphWalk = cached;
+            } else {
+                roadGraph = cached;
+            }
+            return cached;
         }
     }
 
