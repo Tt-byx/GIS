@@ -98,7 +98,7 @@ class FacilityServiceTest {
         verify(igsClient).queryFeaturePage(anyString(), where.capture(), anyString(), anyString(), eq(2), eq(10));
 
         assertThat(where.getValue())
-                .isEqualTo("CAT_L1 = 'MED' AND CAT_L2 = 'CHC' AND DISTRICT_CODE = '420107'"
+                .isEqualTo("CAT_L1 = 'MED' AND CAT_L2 = 'CHC' AND DISTRICT_CODE = 420107"
                         + " AND STREET_CODE = '420107001'"
                         + " AND NAME LIKE '%红''50%'"
                         + " AND STATUS = '正常'");

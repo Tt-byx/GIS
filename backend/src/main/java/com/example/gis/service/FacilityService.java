@@ -129,7 +129,9 @@ public class FacilityService {
             conditions.add("CAT_L2 = " + literal(cat2));
         }
         if (district != null) {
-            conditions.add("DISTRICT_CODE = " + literal(district));
+            // GDB 里 DISTRICT_CODE 是整型（MapServer 元数据 esriFieldTypeInteger），
+            // 用带引号的字符串比较永远匹配不到（实测 '420106' → 0，420106 → 2552）
+            conditions.add("DISTRICT_CODE = " + numeric(district));
         }
         if (street != null) {
             conditions.add("STREET_CODE = " + literal(street));
@@ -148,6 +150,17 @@ public class FacilityService {
             conditions.add("STATUS = " + literal(status));
         }
         return String.join(" AND ", conditions);
+    }
+
+    /**
+     * 数值字面量：只允许纯数字，其余视为非法参数。
+     * 用于 GDB 中整型的字段（如 {@code DISTRICT_CODE}），带引号会导致条件恒不成立。
+     */
+    private static String numeric(String value) {
+        if (!value.matches("\\d{1,10}")) {
+            throw new BizException(ErrorCode.INVALID_PARAM);
+        }
+        return value;
     }
 
     /** 单引号字面量：{@code '} 双写，避免闭合 SQL 片段。 */
