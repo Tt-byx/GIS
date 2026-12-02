@@ -249,9 +249,11 @@ async function handleSearch({ locate = true, resetPage = true } = {}) {
         flyToFeature(searchResults.value[0])
       }
     }
+    return res
   } catch (err) {
     console.error('检索失败:', err)
     ElMessage.error('检索失败，请稍后重试')
+    return null
   } finally {
     isSearching.value = false
   }
@@ -279,10 +281,26 @@ async function handleSuggestInput() {
   isSuggestOpen.value = filtered.length > 0
 }
 
-// 选中联想候选：zoom=16 定位；候选不在设施库时仅定位不弹面板（FR-M2-05 规则 4）
-function handleSelectSuggest(item) {
+// 选中联想候选：先把输入框回填为选中名称（否则仍拿手打的关键字去查，必然查不到），
+// 再用该名称检索一次让右侧列表/高亮同步；候选不在设施库时仅按坐标定位（FR-M2-05 规则 4）
+async function handleSelectSuggest(item) {
   isSuggestOpen.value = false
+  suggestList.value = []
+  keyword.value = item.name // 回填：搜索框必须显示点中的那一条
   flyToFeature({ lon: item.lon, lat: item.lat })
+  const res = await handleSearch({ locate: false })
+  if (!res) {
+    return
+  }
+  if (res.total === 0) {
+    ElMessage.info(`「${item.name}」不在研究区设施库内，已按其坐标定位`)
+    return
+  }
+  if (res.list.length === 1) {
+    // 库里正好一条：以库内坐标为准（高德坐标与本库可能有几十米偏差），并直接打开详情
+    flyToFeature(res.list[0])
+    openDetailPanel(res.list[0])
+  }
 }
 
 // 检索结果列表点击
