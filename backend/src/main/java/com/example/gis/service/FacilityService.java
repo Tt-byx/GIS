@@ -135,7 +135,13 @@ public class FacilityService {
             conditions.add("STREET_CODE = " + literal(street));
         }
         if (keyword != null) {
-            conditions.add("NAME LIKE " + literal("%" + escapeLike(keyword) + "%") + " ESCAPE '\\'");
+            // IGServer 10.7 的 MapServer 不支持 ESCAPE 子句：带 ESCAPE '\' 时静默返回 0 行（实测
+            // name like '%幼儿园%' 不带 ESCAPE 命中 327 条、带 ESCAPE 命中 0 条）。
+            // 因此不能靠 LIKE 转义，改为剔除 % 与 _ 两个通配符，保证用户输入不被当成模式匹配。
+            String kw = keyword.replace("%", "").replace("_", "");
+            if (!kw.isEmpty()) {
+                conditions.add("NAME LIKE " + literal("%" + kw + "%"));
+            }
         }
         // status=ALL 时不加状态条件（契约规则 4）
         if (status != null && !STATUS_ALL.equals(status)) {
@@ -147,14 +153,6 @@ public class FacilityService {
     /** 单引号字面量：{@code '} 双写，避免闭合 SQL 片段。 */
     private static String literal(String value) {
         return "'" + value.replace("'", "''") + "'";
-    }
-
-    /**
-     * LIKE 通配符转义。必须先转义反斜杠，否则 {@code \_} 会被二次处理。
-     * 配合 {@code ESCAPE '\'}，用户输入的 {@code %}、{@code _} 按普通字符匹配（契约规则 2）。
-     */
-    private static String escapeLike(String value) {
-        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     // ---------------------------------------------------------------- 属性映射

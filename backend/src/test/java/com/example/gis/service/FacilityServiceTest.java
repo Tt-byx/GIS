@@ -87,7 +87,7 @@ class FacilityServiceTest {
     }
 
     @Test
-    @DisplayName("多条件按 AND 组合，keyword 转成 LIKE 且 % _ ' 全部转义")
+    @DisplayName("多条件按 AND 组合，keyword 转成 LIKE 且剔除 % _ 通配符")
     void shouldBuildAndWhereWithEscapedKeyword() {
         when(igsClient.queryFeaturePage(anyString(), anyString(), anyString(), anyString(), anyInt(), anyInt()))
                 .thenReturn(new IgsClient.FeaturePage(0, List.of()));
@@ -100,7 +100,7 @@ class FacilityServiceTest {
         assertThat(where.getValue())
                 .isEqualTo("CAT_L1 = 'MED' AND CAT_L2 = 'CHC' AND DISTRICT_CODE = '420107'"
                         + " AND STREET_CODE = '420107001'"
-                        + " AND NAME LIKE '%红''50\\%\\_%' ESCAPE '\\'"
+                        + " AND NAME LIKE '%红''50%'"
                         + " AND STATUS = '正常'");
     }
 
