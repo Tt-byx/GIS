@@ -38,6 +38,38 @@ export function dedupeByName(list) {
 }
 
 /**
+ * 名称规范化：只用于"是否包含关键字"的判断，不改变展示名称。
+ * 去空白、去括号及其内容（高德名称常带「(中央公园校园)」「（汉阳区）」）、全角转半角。
+ * @param {string} text
+ * @returns {string}
+ */
+export function normalizeName(text) {
+  if (typeof text !== 'string') {
+    return ''
+  }
+  let out = text.replace(/\s+/g, '')
+  out = out.replace(/[（(【\[]([^）)】\]]*)[）)】\]]/g, '')
+  out = out.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+  return out.toLowerCase()
+}
+
+/**
+ * 只保留名称真的包含关键字的候选。
+ * 高德 inputtips 是"联想"而非"过滤"：搜「幼儿园1」照样返回一堆幼儿园，
+ * 不约束会让用户以为匹配错了（前端已收到过这条反馈）。
+ * @param {Array<{name: string}>} list
+ * @param {string} kw
+ * @returns {Array<{name: string}>}
+ */
+export function filterByNameMatch(list, kw) {
+  const needle = normalizeName(kw)
+  if (!needle) {
+    return list
+  }
+  return list.filter((item) => normalizeName(item.name).includes(needle))
+}
+
+/**
  * 名称联想（防抖版）。连续调用时，前一次仍在防抖等待中的调用立即以空列表结束，
  * 仅最后一次输入在防抖到期后真正发起请求。
  * @param {string} kw 用户输入关键字
@@ -67,11 +99,13 @@ export function suggest(kw, options = {}) {
       pendingResolve = null
       try {
         const data = await fetchSuggest(trimmed, options)
-        resolve({ list: dedupeByName((data && data.list) || []) })
+        // 先按关键字二次过滤再返回：上游是模糊联想，会把「幼儿园1」当成「幼儿园」
+        resolve({ list: filterByNameMatch(dedupeByName((data && data.list) || []), trimmed) })
       } catch (error) {
         // FR-M2-05 处理规则 5：联想失败静默失败，仅 console.warn（C-13 允许 warn）
         console.warn('名称联想失败', error && error.code !== undefined ? `code=${error.code}` : '', error && error.message ? error.message : '')
-        resolve({ list: [] })
+        // failed 只用于让界面区分"真的没匹配"和"服务挂了"，不抛错、不影响查询按钮
+        resolve({ list: [], failed: true })
       }
     }, SUGGEST_DEBOUNCE_MS)
   })

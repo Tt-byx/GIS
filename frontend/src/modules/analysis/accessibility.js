@@ -131,6 +131,33 @@ export async function runAccessibility({
 }
 
 /**
+ * 取离"我的位置"最近的居住点分级结果，回答"我家这里的可达性怎么样"。
+ * @param {object} accessibilityResult runAccessibility 的返回
+ * @param {{lon: number, lat: number}} point 用户选点
+ * @returns {(object & {distanceM: number}) | null}
+ */
+export function nearestResult(accessibilityResult, point) {
+  const list = (accessibilityResult && accessibilityResult.results) || []
+  if (!point || !Number.isFinite(point.lon) || !Number.isFinite(point.lat)) {
+    return null
+  }
+  const origin = turf.point([point.lon, point.lat])
+  let best = null
+  let bestMeters = Infinity
+  for (const item of list) {
+    if (!Number.isFinite(item.lon) || !Number.isFinite(item.lat)) {
+      continue
+    }
+    const meters = turf.distance(origin, turf.point([item.lon, item.lat]), { units: 'meters' })
+    if (meters < bestMeters) {
+      bestMeters = meters
+      best = item
+    }
+  }
+  return best ? { ...best, distanceM: Math.round(bestMeters) } : null
+}
+
+/**
  * 渲染可达性分级点图层（半径随 level 递增，采用分级色带）
  * @param {object} accessibilityResult runAccessibility 的返回结果
  * @returns {object|null} Leaflet LayerGroup

@@ -14,30 +14,79 @@ export const THRESHOLD_COLORS = {
 }
 
 /**
- * 将 WKT (POLYGON / MULTIPOLYGON) 解析为 GeoJSON Geometry
+ * 按"顶层逗号"切分 WKT 片段：括号深度为 0 的逗号才是分隔符。
+ * @param {string} text
+ * @returns {string[]}
+ */
+function splitTopLevel(text) {
+  const parts = []
+  let depth = 0
+  let buf = ''
+  for (const ch of text) {
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    if (ch === ',' && depth === 0) {
+      parts.push(buf)
+      buf = ''
+    } else {
+      buf += ch
+    }
+  }
+  if (buf.trim()) parts.push(buf)
+  return parts.map((s) => s.trim()).filter(Boolean)
+}
+
+/** 去掉首尾各一个括号 */
+function unwrapParens(text) {
+  const t = text.trim()
+  return t.startsWith('(') && t.endsWith(')') ? t.slice(1, -1).trim() : t
+}
+
+/**
+ * "x y, x y" → [[x,y], ...]，丢弃解析不出数值或超出经纬度范围的点。
+ * @param {string} text
+ * @returns {number[][]}
+ */
+function parseRing(text) {
+  return text
+    .split(',')
+    .map((pair) => pair.trim().split(/\s+/).map(Number))
+    .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) <= 180 && Math.abs(y) <= 90)
+}
+
+/**
+ * 将 WKT (POLYGON / MULTIPOLYGON) 解析为 GeoJSON Geometry。
+ *
+ * 2026-12-02 修正：原实现用 slice(1,-1) + 正则切割，把 MULTIPOLYGON 的括号层级
+ * 多剥了一层，坐标被解析成 NaN，Leaflet 抛 "Invalid LatLng object"。
+ * 现改为按括号深度逐层切分，Polygon/MultiPolygon 共用一套逻辑。
  * @param {string} wkt
  * @returns {object|null}
  */
 export function parseWktGeometry(wkt) {
   if (typeof wkt !== 'string') return null
-  const trimmed = wkt.trim()
-  if (trimmed.toUpperCase().startsWith('POLYGON')) {
-    const inner = trimmed.slice(trimmed.indexOf('(') + 1, trimmed.lastIndexOf(')')).trim()
-    const rings = inner.slice(1, -1).split(/\)\s*,\s*\(/).map((r) =>
-      r.split(',').map((p) => p.trim().split(/\s+/).map(Number))
-    )
-    return { type: 'Polygon', coordinates: rings }
+  // 去掉 "SRID=4490;" 前缀与 "POLYGON Z" 这类维度声明
+  let text = wkt.trim().replace(/^SRID=\d+;/i, '').trim()
+  const upper = text.toUpperCase()
+  const type = upper.startsWith('MULTIPOLYGON')
+    ? 'MultiPolygon'
+    : upper.startsWith('POLYGON')
+      ? 'Polygon'
+      : null
+  if (!type) return null
+  text = text.replace(/^[A-Z]+\s*(ZM|Z|M)?\s*/i, '') // 去掉类型名（含 Z/M 维度声明）
+  const start = text.indexOf('(')
+  const end = text.lastIndexOf(')')
+  if (start < 0 || end <= start) return null
+  const body = text.slice(start + 1, end)
+  if (type === 'Polygon') {
+    const rings = splitTopLevel(body).map((ring) => parseRing(unwrapParens(ring))).filter((r) => r.length >= 3)
+    return rings.length ? { type, coordinates: rings } : null
   }
-  if (trimmed.toUpperCase().startsWith('MULTIPOLYGON')) {
-    const inner = trimmed.slice(trimmed.indexOf('(') + 1, trimmed.lastIndexOf(')')).trim()
-    const polys = inner.slice(1, -1).split(/\)\)\s*,\s*\(\(/).map((p) =>
-      p.split(/\)\s*,\s*\(/).map((r) =>
-        r.split(',').map((pt) => pt.trim().split(/\s+/).map(Number))
-      )
-    )
-    return { type: 'MultiPolygon', coordinates: polys }
-  }
-  return null
+  const polygons = splitTopLevel(body)
+    .map((poly) => splitTopLevel(unwrapParens(poly)).map((ring) => parseRing(unwrapParens(ring))).filter((r) => r.length >= 3))
+    .filter((rings) => rings.length > 0)
+  return polygons.length ? { type, coordinates: polygons } : null
 }
 
 /**
@@ -129,6 +178,31 @@ export async function runServiceArea(params) {
       uncoveredCommunities: uncoveredList,
     },
   }
+}
+
+/**
+ * 判断"我的位置"是否落在服务区范围内。
+ * 服务区仍按契约由后端以设施点为起点计算，这里只回答居民最关心的那句：
+ * "我选的这个位置，在不在 15 分钟步行覆盖圈里"。
+ * @param {object} serviceAreaResult runServiceArea 的返回
+ * @param {{lon: number, lat: number}} point 用户选点
+ * @param {number} [threshold] 指定阈值，缺省取最大阈值（覆盖范围最大的一圈）
+ * @returns {{covered: boolean, threshold: number|null}}
+ */
+export function isPointInAreas(serviceAreaResult, point, threshold) {
+  const areas = (serviceAreaResult && serviceAreaResult.areas) || []
+  if (!point || !Number.isFinite(point.lon) || !Number.isFinite(point.lat) || areas.length === 0) {
+    return { covered: false, threshold: null }
+  }
+  const target =
+    threshold === undefined || threshold === null
+      ? areas[areas.length - 1]
+      : areas.find((area) => area.threshold === threshold)
+  if (!target || !target.feature) {
+    return { covered: false, threshold: null }
+  }
+  const pt = turf.point([point.lon, point.lat])
+  return { covered: turf.booleanPointInPolygon(pt, target.feature), threshold: target.threshold }
 }
 
 /**

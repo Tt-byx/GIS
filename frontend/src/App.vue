@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   ensureMap,
@@ -26,9 +26,9 @@ import { assemblePanelRows } from '@/modules/query/detailPanel'
 import { useFilterStore } from '@/stores/filterStore'
 import { useMapStore } from '@/stores/mapStore'
 import { applyHeatmap, clearHeatmap, applyCluster, clearCluster, applyClassBreaks, clearClassBreaks, loadChartData, buildPieOption, buildBarOption, highlightCategory, locateDistrict, enterCompare, exitCompare } from '@/modules/theme-viz'
-import { runBuffer } from '@/modules/analysis/buffer'
-import { runServiceArea, renderServiceAreaLayer } from '@/modules/analysis/serviceArea'
-import { runAccessibility, renderAccessibilityLayer } from '@/modules/analysis/accessibility'
+import { buildOriginBuffer, renderBufferLayer } from '@/modules/analysis/buffer'
+import { runServiceArea, renderServiceAreaLayer, isPointInAreas } from '@/modules/analysis/serviceArea'
+import { runAccessibility, renderAccessibilityLayer, nearestResult } from '@/modules/analysis/accessibility'
 import { clearAllAnalysisResults, addAnalysisResult } from '@/modules/analysis/resultManage'
 import { runExport } from '@/modules/report/export'
 import { fetchDict } from '@/api/meta'
@@ -59,6 +59,10 @@ const lastQueryType = ref('attr')
 // 名称联想（FR-M2-05）
 const suggestList = ref([])
 const isSuggestOpen = ref(false)
+// 联想无匹配时的提示文案（避免"打了字却没下拉"让人以为是页面卡了）
+const suggestHint = ref('')
+// 上次查询自动回填的四个下拉快照：用户重新输入名称时据此判断能否清空（null = 非自动回填）
+const autoFilledFilters = ref(null)
 
 // 空间查询模式（地图点击分发）：null 点选查 / rect 框选 / nearby 周边
 const queryMode = ref(null)
@@ -94,12 +98,24 @@ const detailRows = ref([])
 
 // 空间分析状态
 const bufferRadius = ref(1000)
-const bufferDissolve = ref(true)
 const serviceAreaMode = ref('WALK')
 const serviceAreaThreshold = ref(15)
 const accessThreshold = ref(15)
 const accessDecay = ref('GAUSSIAN')
 const analysisMessage = ref('')
+// 分析对象（FR-M4-01 要 categoryL1、FR-M4-02/04 要 categoryL2，三者都是必填入参）：
+// 与「检索」面板条件解耦，谁都不选时不允许执行，禁止拿默认点凑数
+const analysisCategory = ref('')
+const analysisCategoryL2 = ref('')
+// 全量设施缓存（响应式副本，供分析对象按类别取点）
+const analysisFacilities = ref([])
+// 分析起点：用户在地图上点选的位置（家 / 公司），缓冲区与结论都围绕它
+const originPoint = ref(null)
+const isPickingOrigin = ref(false)
+// 最近设施清单（缓冲区分析后展示）
+const analysisDetailList = ref([])
+/** @type {object | null} 起点标记（Leaflet 图层，非响应式） */
+let originMarker = null
 
 // 统计报表状态
 const statRows = ref([])
@@ -118,6 +134,89 @@ const streetOptions = computed(() =>
     ? dict.value.streets.filter((street) => street.districtCode === selectedDistrict.value)
     : dict.value.streets,
 )
+
+// 分析对象的中类候选项（随分析大类联动）
+const analysisL2Options = computed(() => {
+  const cat = dict.value.categories.find((item) => item.l1 === analysisCategory.value)
+  return cat ? cat.children : []
+})
+
+// 分析对象对应的设施点（来自已加载的全量设施，不再用硬编码兜底点）
+const analysisPoints = computed(() => {
+  if (!analysisCategory.value) {
+    return []
+  }
+  return analysisFacilities.value.filter(
+    (item) =>
+      item.categoryL1 === analysisCategory.value &&
+      (!analysisCategoryL2.value || item.categoryL2 === analysisCategoryL2.value),
+  )
+})
+
+// 分析对象说明文案（让用户点按钮前就知道"分析的是谁、多少个点"）
+const analysisTargetText = computed(() => {
+  if (!analysisCategory.value) {
+    return '未选择 —— 请先选定设施大类'
+  }
+  const l1 = dict.value.categories.find((item) => item.l1 === analysisCategory.value)
+  const l2 = analysisL2Options.value.find((item) => item.l2 === analysisCategoryL2.value)
+  const name = l2 ? `${l1 ? l1.l1Name : analysisCategory.value} / ${l2.l2Name}` : l1 ? l1.l1Name : analysisCategory.value
+  return `${name}，共 ${analysisPoints.value.length} 个设施点`
+})
+
+// 缓冲区要有类别、有设施点，还要有起点（以"我的位置"为圆心）
+const canRunBuffer = computed(
+  () => analysisCategory.value !== '' && analysisPoints.value.length > 0 && originPoint.value !== null,
+)
+const canRunCategoryAnalysis = computed(
+  () => analysisCategoryL2.value !== '' && analysisPoints.value.length > 0,
+)
+
+// 选点：进入拾取模式，下一次地图点击即为起点
+function startPickOrigin() {
+  queryMode.value = null // 与框选/周边互斥，避免一次点击触发两套逻辑
+  isPickingOrigin.value = true
+  ElMessage.info('请在地图上点击你要分析的位置（家 / 公司）')
+}
+
+function setOrigin(point) {
+  originPoint.value = { lon: point.lon, lat: point.lat }
+  analysisDetailList.value = [] // 换了起点，旧的最近设施清单作废
+  const map = getMap()
+  const Leaflet = globalThis.L
+  if (!map || !Leaflet) {
+    return
+  }
+  if (originMarker) {
+    map.removeLayer(originMarker)
+    originMarker = null
+  }
+  originMarker = Leaflet.marker([point.lat, point.lon], {
+    // 图标是 Leaflet 动态插入的 DOM，拿不到 scoped 样式，所以这里用内联样式
+    icon: Leaflet.divIcon({
+      className: 'origin-icon',
+      html:
+        '<span style="display:block;box-sizing:border-box;width:14px;height:14px;margin:3px;border-radius:50%;background:#f97316;border:3px solid #fff;box-shadow:0 0 0 2px rgba(249,115,22,.45)"></span>',
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
+    }),
+    interactive: false,
+    zIndexOffset: 1200,
+  }).addTo(map)
+  originMarker.bindTooltip('我的位置', { direction: 'top', offset: [0, -8] })
+}
+
+function clearOrigin() {
+  const map = getMap()
+  if (originMarker && map) {
+    map.removeLayer(originMarker)
+  }
+  originMarker = null
+  originPoint.value = null
+  analysisDetailList.value = []
+  // 起点已删，先前压暗的设施层恢复原样
+  highlightFacilities([])
+}
 
 /** 组装面板装配所需的字典翻译表 */
 const panelDict = computed(() => {
@@ -190,8 +289,10 @@ onMounted(async () => {
   }
   // 设施点数据层（R4 集成件）：全量拉取 + 五类分类符号图层 + 登记 facility-*
   try {
-    const { counts } = await loadFacilityLayers()
+    const { counts, facilities } = await loadFacilityLayers()
     facilityCounts.value = counts
+    // 分析对象按类别取点用（与图层同一份缓存，避免再请求）
+    analysisFacilities.value = facilities
     applyLayerState()
     ElMessage.success(`设施点加载完成：${Object.values(counts).reduce((sum, n) => sum + n, 0)} 条`)
   } catch (err) {
@@ -199,6 +300,14 @@ onMounted(async () => {
     ElMessage.error('设施图层加载失败，请检查地图服务')
   }
 
+})
+
+// 第一次进「分析」时，若检索面板已经选过类别，就顺手继承过来，省得再选一遍
+watch(activeTab, (tab) => {
+  if (tab === 'analysis' && !analysisCategory.value && selectedCategory.value) {
+    analysisCategory.value = selectedCategory.value
+    analysisCategoryL2.value = selectedCategoryL2.value
+  }
 })
 
 /** 打开属性面板（15 字段，字典译名） */
@@ -217,8 +326,74 @@ function handleOpacityChange({ layerId, opacity }) {
   changeOpacity(layerId, opacity)
 }
 
+// 名称查询命中后，把结果反查回四个下拉：用户只输了名字，也应看到该设施的实际归属
+// 规则：某字段在结果集内取值唯一才回填；跨类/跨区（取值不一致）时保留用户当前选择
+function syncFiltersFromResults(list) {
+  if (!Array.isArray(list) || list.length === 0) {
+    return
+  }
+  const uniqueValue = (key) => {
+    const values = new Set(
+      list.map((item) => (item[key] === null || item[key] === undefined ? '' : String(item[key]))),
+    )
+    // undefined = 取值不一致，不回填（null 与 '' 归一为空串，视作"无此归属"）
+    return values.size === 1 ? [...values][0] : undefined
+  }
+  const l1 = uniqueValue('categoryL1')
+  if (l1 !== undefined) {
+    // 用字典里的码值赋给 select，保证与 option 的取值完全一致
+    selectedCategory.value = dict.value.categories.some((cat) => cat.l1 === l1) ? l1 : ''
+  }
+  const l2 = uniqueValue('categoryL2')
+  if (l2 !== undefined) {
+    // categoryL2Options 随 selectedCategory 联动，这里读到的是刚回填后的大类
+    selectedCategoryL2.value = categoryL2Options.value.some((child) => child.l2 === l2) ? l2 : ''
+  }
+  const district = uniqueValue('districtCode')
+  if (district !== undefined) {
+    const hit = dict.value.districts.find((item) => item.code === district)
+    selectedDistrict.value = hit ? hit.code : ''
+  }
+  const street = uniqueValue('streetCode')
+  if (street !== undefined) {
+    // streetOptions 随 selectedDistrict 联动，这里读到的是刚回填后的行政区
+    const hit = streetOptions.value.find((item) => item.code === street)
+    selectedStreet.value = hit ? hit.code : ''
+  }
+  autoFilledFilters.value = {
+    category: selectedCategory.value,
+    categoryL2: selectedCategoryL2.value,
+    district: selectedDistrict.value,
+    street: selectedStreet.value,
+  }
+}
+
+// 用户重新输入名称时，若四个下拉仍是上次查询自动回填的值（本人没动过），清空它们。
+// 否则会拿旧区/旧类去筛新名字，换一个区的设施必然查不到。
+function clearAutoFilledFilters() {
+  const snapshot = autoFilledFilters.value
+  if (!snapshot) {
+    return
+  }
+  const untouched =
+    snapshot.category === selectedCategory.value &&
+    snapshot.categoryL2 === selectedCategoryL2.value &&
+    snapshot.district === selectedDistrict.value &&
+    snapshot.street === selectedStreet.value
+  if (untouched) {
+    selectedCategory.value = ''
+    selectedCategoryL2.value = ''
+    selectedDistrict.value = ''
+    selectedStreet.value = ''
+  }
+  autoFilledFilters.value = null
+}
+
 // 设施检索处理（FR-M2-01：条件写入 filterStore，由模块统一组装）
 async function handleSearch({ locate = true, resetPage = true } = {}) {
+  // 点"查询设施"时收起联想下拉与无匹配提示
+  isSuggestOpen.value = false
+  suggestHint.value = ''
   // 翻页时不能再走 setFilter：它在任一条件存在时会把 page 重置为 1，导致永远停在第 1 页
   if (resetPage) {
     filterStore.setFilter({
@@ -235,6 +410,10 @@ async function handleSearch({ locate = true, resetPage = true } = {}) {
     const res = await searchByAttr()
     searchResults.value = res.list || []
     resultTotal.value = res.total
+    // 新查询（非翻页）命中后，四个下拉跟随结果显示该设施的实际分类/区/街道
+    if (resetPage && res.list && res.list.length > 0) {
+      syncFiltersFromResults(res.list)
+    }
     // 命中后在地图上高亮本页结果，否则 5000+ 点里分不清哪几个是查到的
     const hl = highlightFacilities(searchResults.value)
     if (hl.count > 0 && resultTotal.value > hl.count) {
@@ -273,12 +452,32 @@ function handlePageChange(delta) {
 // 名称联想（FR-M2-05：300ms 防抖在模块内，失败静默）
 // 高德联想返回的是武汉市全域，点进外区候选会飞到研究区外（那里没有底图瓦片），
 // 因此只保留三个研究区内的候选；外区设施用「查询设施」按钮仍可查到并定位。
+let suggestSeq = 0
+
 async function handleSuggestInput() {
-  const { list } = await suggest(keyword.value)
+  // 重新输入名称：清掉上次查询自动回填的下拉（用户手动改过的不动）
+  clearAutoFilledFilters()
+  const seq = ++suggestSeq
+  const kw = keyword.value
+  const { list, failed } = await suggest(kw)
+  // suggest 的防抖会让"被覆盖的那次调用"立刻以空列表返回，用序号丢弃过期结果，
+  // 否则旧响应会把新输入刚拉出来的候选关掉、或误报"无匹配"
+  if (seq !== suggestSeq) {
+    return
+  }
   const inArea = new Set((dict.value.districts || []).map((d) => d.name))
   const filtered = inArea.size > 0 ? list.filter((item) => inArea.has(item.district)) : list
   suggestList.value = filtered
   isSuggestOpen.value = filtered.length > 0
+  const trimmed = kw.trim()
+  // 分别提示"名称没匹配"与"联想服务不可用"，别让服务故障看起来像用户打错字
+  if (failed) {
+    suggestHint.value = '联想服务暂时不可用，可直接输入名称后点「查询设施」'
+  } else if (!isSuggestOpen.value && trimmed.length >= 2 && trimmed.length <= 30) {
+    suggestHint.value = `研究区内没有名称包含「${trimmed}」的设施，请检查名称是否输入有误`
+  } else {
+    suggestHint.value = ''
+  }
 }
 
 // 选中联想候选：先把输入框回填为选中名称（否则仍拿手打的关键字去查，必然查不到），
@@ -286,6 +485,7 @@ async function handleSuggestInput() {
 async function handleSelectSuggest(item) {
   isSuggestOpen.value = false
   suggestList.value = []
+  suggestHint.value = ''
   keyword.value = item.name // 回填：搜索框必须显示点中的那一条
   flyToFeature({ lon: item.lon, lat: item.lat })
   const res = await handleSearch({ locate: false })
@@ -313,6 +513,13 @@ function handleSelectFeature(item) {
 async function handleMapClick(event) {
   const lon = event.latlng.lng
   const lat = event.latlng.lat
+  // 拾取分析起点优先：这次点击只用来定"我的位置"，不触发任何查询
+  if (isPickingOrigin.value) {
+    isPickingOrigin.value = false
+    setOrigin({ lon, lat })
+    ElMessage.success('已设为分析起点')
+    return
+  }
   try {
     if (queryMode.value === 'rect') {
       // 框选：两次点击取左上/右下构造矩形（相交查询，FR-M2-03）
@@ -455,25 +662,48 @@ function handleChartClick(params) {
 }
 
 // 空间分析运行（R5 的 T-049/050/051，保持原有装配）
+// 分析对象一律取「分析对象」里选定的类别（FR-M4-01/02/04 的 category 入参都是必填），
+// 不再用 searchResults 或硬编码的点兜底——那会让界面显示一个和用户选择无关的结果。
 function handleRunBuffer() {
-  analysisMessage.value = '正在计算缓冲区...'
+  if (!originPoint.value) {
+    analysisMessage.value = '请先在「分析起点」里选一个位置（家 / 公司），缓冲区以它为中心'
+    return
+  }
+  if (!analysisCategory.value) {
+    analysisMessage.value = '请先在「分析对象」选定设施大类'
+    return
+  }
+  const facilities = analysisPoints.value
+  if (facilities.length === 0) {
+    analysisMessage.value = '所选分析对象没有设施点，请调整大类/中类'
+    return
+  }
+  const radius = Number(bufferRadius.value)
+  analysisMessage.value = `正在统计起点 ${radius} 米范围内的设施...`
   try {
-    const pts = searchResults.value.length > 0
-      ? searchResults.value
-      : [{ lon: 114.30, lat: 30.50 }, { lon: 114.32, lat: 30.52 }]
-    const result = runBuffer({
-      points: pts,
-      radius: Number(bufferRadius.value),
-      dissolve: bufferDissolve.value,
-    })
+    const res = buildOriginBuffer({ origin: originPoint.value, radius, facilities })
+    // 圆面渲染 + 圈内设施高亮（其余设施压暗，一眼看出范围内的有没有）
+    const layer = renderBufferLayer({ featureCollection: res.featureCollection })
     addAnalysisResult({
       id: `buffer-${Date.now()}`,
       type: 'buffer',
-      name: `缓冲区 (${bufferRadius.value}m)`,
-      geojson: result.featureCollection,
-      stats: result.stats,
+      name: `缓冲区 (${radius}m)`,
+      layer,
+      geojson: res.featureCollection,
+      stats: { insideCount: res.inside.length },
     })
-    analysisMessage.value = `缓冲区计算完成：覆盖居民点 ${result.stats.coveredResidentialCount} 个，覆盖率 ${(result.stats.coverageRate * 100).toFixed(1)}%`
+    highlightFacilities(res.inside)
+    analysisDetailList.value = res.nearest
+    // byCategory 的键是中类码，这里翻成中文再展示
+    const cat = dict.value.categories.find((item) => item.l1 === analysisCategory.value)
+    const nameOf = (code) => cat?.children.find((child) => child.l2 === code)?.l2Name || code
+    const categoryText = Object.entries(res.byCategory)
+      .map(([code, count]) => `${nameOf(code)} ${count} 个`)
+      .join('、')
+    analysisMessage.value =
+      res.inside.length > 0
+        ? `${radius} 米范围内共 ${res.inside.length} 个设施（${categoryText}）；最近「${res.nearest[0].name}」约 ${res.nearest[0].distanceM} 米`
+        : `${radius} 米范围内没有该类设施，可调大半径或换个位置`
   } catch (e) {
     analysisMessage.value = `缓冲区分析失败: ${e.message}`
   }
@@ -481,24 +711,39 @@ function handleRunBuffer() {
 
 // 服务区分析运行
 async function handleRunServiceArea() {
+  if (!canRunCategoryAnalysis.value) {
+    analysisMessage.value = '网络服务区需要指定设施中类，请先在「分析对象」选择中类'
+    return
+  }
   analysisMessage.value = '正在请求网络服务区...'
   try {
     const res = await runServiceArea({
-      categoryL2: 'CHC',
+      categoryL2: analysisCategoryL2.value,
       travelMode: serviceAreaMode.value,
       thresholds: [Number(serviceAreaThreshold.value)],
     })
-    renderServiceAreaLayer(res)
+    const layer = renderServiceAreaLayer(res)
     addAnalysisResult({
       id: `sa-${Date.now()}`,
       type: 'serviceArea',
       name: `服务区 (${serviceAreaThreshold.value}min)`,
+      layer,
       geojson: {
         type: 'FeatureCollection',
         features: res.areas.map((a) => a.feature).filter(Boolean),
       },
     })
-    analysisMessage.value = `服务区生成成功：总小区 ${res.summary.totalCommunity}，未覆盖 ${res.summary.uncoveredCount}`
+    // 有起点时直接回答居民最关心的问题：我这地方在不在覆盖圈里
+    let originText = ''
+    if (originPoint.value) {
+      const hit = isPointInAreas(res, originPoint.value, Number(serviceAreaThreshold.value))
+      originText = hit.threshold === null
+        ? ''
+        : hit.covered
+          ? `；你的位置在 ${hit.threshold} 分钟覆盖范围内`
+          : `；你的位置不在 ${hit.threshold} 分钟覆盖范围内`
+    }
+    analysisMessage.value = `服务区生成成功：总小区 ${res.summary.totalCommunity}，未覆盖 ${res.summary.uncoveredCount}${originText}`
   } catch (e) {
     analysisMessage.value = `服务区请求失败: ${e.message}`
   }
@@ -506,9 +751,14 @@ async function handleRunServiceArea() {
 
 // 2SFCA 可达性运行
 async function handleRunAccessibility() {
+  if (!canRunCategoryAnalysis.value) {
+    analysisMessage.value = '可达性分析需要指定设施中类，请先在「分析对象」选择中类'
+    return
+  }
   analysisMessage.value = '正在执行 2SFCA 可达性分析...'
   try {
     const res = await runAccessibility({
+      categoryL2: analysisCategoryL2.value,
       thresholdMinutes: Number(accessThreshold.value),
       decay: accessDecay.value,
     })
@@ -516,15 +766,24 @@ async function handleRunAccessibility() {
       analysisMessage.value = res.message
       return
     }
-    renderAccessibilityLayer(res)
+    const layer = renderAccessibilityLayer(res)
     addAnalysisResult({
       id: `access-${Date.now()}`,
       type: 'accessibility',
       name: `可达性 (${accessThreshold.value}min)`,
+      layer,
       geojson: res.featureCollection,
       stats: res.stats,
     })
-    analysisMessage.value = `可达性计算完成：最高分 ${res.stats.max}，平均分 ${res.stats.mean}`
+    // 有起点时补充"你家附近这个居住点的分级"
+    let originText = ''
+    if (originPoint.value) {
+      const near = nearestResult(res, originPoint.value)
+      if (near) {
+        originText = `；起点附近 ${near.distanceM} 米的居住点（${near.unitName || near.unitCode}）为 ${near.level} 级，得分 ${near.score}`
+      }
+    }
+    analysisMessage.value = `可达性计算完成：最高分 ${res.stats.max}，平均分 ${res.stats.mean}${originText}`
   } catch (e) {
     analysisMessage.value = `可达性计算失败: ${e.message}`
   }
@@ -533,6 +792,9 @@ async function handleRunAccessibility() {
 // 一键清除分析结果
 function handleClearAnalysis() {
   clearAllAnalysisResults()
+  // 恢复被缓冲区分析压暗的设施层，并清掉起点清单
+  highlightFacilities([])
+  analysisDetailList.value = []
   analysisMessage.value = '已清除全部分析图层'
 }
 
@@ -772,6 +1034,7 @@ async function handleExportReport(format) {
                     {{ item.name }}（{{ item.district }}）
                   </li>
                 </ul>
+                <div v-else-if="suggestHint" class="suggest-empty">{{ suggestHint }}</div>
               </div>
               <select v-model="selectedCategory" class="select-field" @change="selectedCategoryL2 = ''">
                 <option value="">全部大类</option>
@@ -804,7 +1067,7 @@ async function handleExportReport(format) {
                 type="button"
                 class="btn"
                 :class="{ 'btn-primary': queryMode === 'rect' }"
-                @click="queryMode = 'rect'; rectClicks = []; ElMessage.info('框选模式：依次点击矩形两个对角')"
+                @click="queryMode = 'rect'; rectClicks = []; isPickingOrigin = false; ElMessage.info('框选模式：依次点击矩形两个对角')"
               >
                 框选查询
               </button>
@@ -812,7 +1075,7 @@ async function handleExportReport(format) {
                 type="button"
                 class="btn"
                 :class="{ 'btn-primary': queryMode === 'nearby' }"
-                @click="queryMode = 'nearby'; ElMessage.info('周边模式：点击地图取中心')"
+                @click="queryMode = 'nearby'; isPickingOrigin = false; ElMessage.info('周边模式：点击地图取中心')"
               >
                 查附近
               </button>
@@ -859,18 +1122,56 @@ async function handleExportReport(format) {
 
           <!-- 空间分析面板 -->
           <div v-show="activeTab === 'analysis'" class="tab-pane">
+            <!-- 分析起点：用户在地图上点选家/公司，后续分析围绕它进行 -->
+            <section class="analysis-section analysis-origin-box">
+              <h4>分析起点（家 / 公司）</h4>
+              <div class="form-row origin-actions">
+                <button type="button" class="btn" :class="{ 'btn-primary': isPickingOrigin }" @click="startPickOrigin">
+                  {{ isPickingOrigin ? '请在地图上点击…' : originPoint ? '重新选点' : '在地图上选点' }}
+                </button>
+                <button v-if="originPoint" type="button" class="btn" @click="clearOrigin">清除</button>
+              </div>
+              <div v-if="originPoint" class="analysis-target-text">
+                起点：{{ originPoint.lon.toFixed(6) }}, {{ originPoint.lat.toFixed(6) }}
+              </div>
+              <div v-else class="analysis-target-hint">点选你关心的位置（家、公司），缓冲区与结论都以它为中心</div>
+            </section>
+
+            <section class="analysis-section analysis-target-box">
+              <h4>分析对象</h4>
+              <div class="form-row">
+                <label>设施大类:</label>
+                <select v-model="analysisCategory" class="select-field small" @change="analysisCategoryL2 = ''">
+                  <option value="">请选择大类</option>
+                  <option v-for="cat in dict.categories" :key="cat.l1" :value="cat.l1">{{ cat.l1Name }}</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label>设施中类:</label>
+                <select v-model="analysisCategoryL2" class="select-field small" :disabled="!analysisCategory">
+                  <option value="">全部中类</option>
+                  <option v-for="child in analysisL2Options" :key="child.l2" :value="child.l2">{{ child.l2Name }}</option>
+                </select>
+              </div>
+              <div class="analysis-target-text">{{ analysisTargetText }}</div>
+              <div class="analysis-target-hint">缓冲区统计起点周边的该类设施；服务区与可达性需要再选定中类</div>
+            </section>
+
             <section class="analysis-section">
-              <h4>M4 缓冲区分析</h4>
+              <h4>M4 缓冲区分析（以起点为圆心）</h4>
               <div class="form-row">
                 <label>半径(米):</label>
                 <input v-model.number="bufferRadius" type="number" min="100" max="5000" step="100" class="input-field small" />
               </div>
-              <div class="form-row">
-                <label>
-                  <input v-model="bufferDissolve" type="checkbox" /> 融合重叠面 (dissolve)
-                </label>
-              </div>
-              <button type="button" class="btn btn-primary btn-block" @click="handleRunBuffer">执行缓冲区分析</button>
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                :disabled="!canRunBuffer"
+                :title="canRunBuffer ? '' : '请先选分析起点并选择设施大类'"
+                @click="handleRunBuffer"
+              >
+                统计范围内的设施
+              </button>
             </section>
 
             <section class="analysis-section">
@@ -890,7 +1191,15 @@ async function handleExportReport(format) {
                   <option :value="15">15 分钟</option>
                 </select>
               </div>
-              <button type="button" class="btn btn-primary btn-block" @click="handleRunServiceArea">生成网络服务区</button>
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                :disabled="!canRunCategoryAnalysis"
+                :title="canRunCategoryAnalysis ? '' : '请先选择分析对象的中类'"
+                @click="handleRunServiceArea"
+              >
+                生成网络服务区
+              </button>
             </section>
 
             <section class="analysis-section">
@@ -911,7 +1220,30 @@ async function handleExportReport(format) {
                   <option value="BINARY">两分制</option>
                 </select>
               </div>
-              <button type="button" class="btn btn-primary btn-block" @click="handleRunAccessibility">计算可达性</button>
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                :disabled="!canRunCategoryAnalysis"
+                :title="canRunCategoryAnalysis ? '' : '请先选择分析对象的中类'"
+                @click="handleRunAccessibility"
+              >
+                计算可达性
+              </button>
+            </section>
+
+            <!-- 缓冲区分析后的最近设施清单 -->
+            <section v-if="analysisDetailList.length" class="analysis-section">
+              <h4>最近的设施</h4>
+              <ul class="analysis-detail-list">
+                <li
+                  v-for="item in analysisDetailList"
+                  :key="item.facCode || item.name"
+                  @click="flyToFeature(item)"
+                >
+                  <span class="detail-name">{{ item.name }}</span>
+                  <span class="detail-distance">{{ item.distanceM }} m</span>
+                </li>
+              </ul>
             </section>
 
             <div class="analysis-actions">
@@ -1115,6 +1447,61 @@ async function handleExportReport(format) {
   font-size: 13px;
   color: #1e293b;
 }
+/* 分析对象：整块高亮，提醒"先选对象再分析" */
+.analysis-target-box {
+  background: #f0f7ff;
+  border-color: #dbeafe;
+}
+.analysis-target-text {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #2563eb;
+  line-height: 1.5;
+}
+.analysis-target-hint {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+/* 分析起点：与"分析对象"区分开，一个定位、一个定类别 */
+.analysis-origin-box {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+.origin-actions {
+  gap: 8px;
+}
+.analysis-detail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.analysis-detail-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: #334155;
+  border-bottom: 1px dashed #e2e8f0;
+  cursor: pointer;
+}
+.analysis-detail-list li:hover {
+  color: #2563eb;
+}
+.analysis-detail-list li:last-child {
+  border-bottom: none;
+}
+.detail-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-distance {
+  flex: none;
+  color: #2563eb;
+}
 .status-msg {
   margin-top: 8px;
   font-size: 12px;
@@ -1224,6 +1611,20 @@ async function handleExportReport(format) {
 }
 .suggest-item:hover {
   background: #eff6ff;
+}
+.suggest-empty {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 2px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #8a94a6;
+  background: #ffffff;
+  border: 1px dashed #e2e8f0;
+  border-radius: 4px;
+  z-index: 600;
 }
 .item-distance {
   font-size: 11px;

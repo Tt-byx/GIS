@@ -1,9 +1,51 @@
 /**
  * 缓冲区分析模块（T-049 / FR-M4-01）
  * 依据：SPEC/01-requirements.md FR-M4-01, SPEC/07-tasks.md T-049
+ *
+ * 两种用法：
+ * 1. runBuffer —— 对一批设施点各画一个圆，看这些设施的覆盖范围（规划视角）；
+ * 2. buildOriginBuffer —— 以用户选定的家/公司为中心画一个圆，看圈内有哪些设施（居民视角）。
  */
 import * as turf from '@turf/turf'
 import { getMap } from '@/core/mapInstance'
+
+/**
+ * 以"我的位置"为圆心的缓冲区分析（FR-M4-01 的用户视角用法）。
+ * @param {object} params
+ * @param {{lon: number, lat: number}} params.origin 圆心（用户选点）
+ * @param {number} params.radius 半径（米），100..5000
+ * @param {Array<{lon: number, lat: number, name?: string}>} params.facilities 待统计的设施点
+ * @param {number} [params.nearestLimit=5] 最近设施清单条数
+ * @returns {{feature: object, inside: Array<object>, nearest: Array<object>, byCategory: Record<string, number>}}
+ */
+export function buildOriginBuffer({ origin, radius = 1000, facilities = [], nearestLimit = 5 } = {}) {
+  const center = turf.point([origin.lon, origin.lat])
+  const feature = turf.circle(center, radius, { steps: 64, units: 'meters' })
+  const inside = []
+  for (const item of facilities) {
+    if (!Number.isFinite(item.lon) || !Number.isFinite(item.lat)) {
+      continue
+    }
+    const meters = turf.distance(center, turf.point([item.lon, item.lat]), { units: 'meters' })
+    if (meters <= radius) {
+      inside.push({ ...item, distanceM: Math.round(meters) })
+    }
+  }
+  inside.sort((a, b) => a.distanceM - b.distanceM)
+  // 按中类汇总，界面上直接给出"幼儿园 3 个、小学 1 个"这样的结论
+  const byCategory = {}
+  for (const item of inside) {
+    const key = item.categoryL2Name || item.categoryL2 || '其他'
+    byCategory[key] = (byCategory[key] || 0) + 1
+  }
+  return {
+    feature,
+    featureCollection: turf.featureCollection([feature]),
+    inside,
+    nearest: inside.slice(0, nearestLimit),
+    byCategory,
+  }
+}
 
 /** 默认填充透明度（FR-M4-01 规则 4） */
 export const BUFFER_FILL_OPACITY = 0.2
