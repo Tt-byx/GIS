@@ -51,6 +51,16 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# ==== 数据抓取缓存（可重下，不入库）====
+data/cache/
+
+# ==== 第三方采集工具：源码留档，但 Key 与产出不入库 ====
+tools/GaoDe-poi-crawler/config.json
+tools/GaoDe-poi-crawler/data/
+tools/GaoDe-poi-crawler/logs/
+tools/GaoDe-poi-crawler/cache/
+tools/GaoDe-poi-crawler/__pycache__/
+
 # ==== 环境变量与密钥 ====
 .env
 .env.*
