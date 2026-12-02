@@ -202,14 +202,17 @@ function handleOpacityChange({ layerId, opacity }) {
 }
 
 // 设施检索处理（FR-M2-01：条件写入 filterStore，由模块统一组装）
-async function handleSearch({ locate = true } = {}) {
-  filterStore.setFilter({
-    keyword: keyword.value,
-    categoryL1: selectedCategory.value,
-    categoryL2: selectedCategoryL2.value,
-    districtCode: selectedDistrict.value,
-    streetCode: selectedStreet.value,
-  })
+async function handleSearch({ locate = true, resetPage = true } = {}) {
+  // 翻页时不能再走 setFilter：它在任一条件存在时会把 page 重置为 1，导致永远停在第 1 页
+  if (resetPage) {
+    filterStore.setFilter({
+      keyword: keyword.value,
+      categoryL1: selectedCategory.value,
+      categoryL2: selectedCategoryL2.value,
+      districtCode: selectedDistrict.value,
+      streetCode: selectedStreet.value,
+    })
+  }
   isSearching.value = true
   lastQueryType.value = 'attr'
   try {
@@ -235,8 +238,8 @@ function handlePageChange(delta) {
     return
   }
   filterStore.setPage(target)
-  // 翻页不重新定位，避免视图乱跳
-  handleSearch({ locate: false })
+  // 翻页：不重置页码、不重新定位
+  handleSearch({ locate: false, resetPage: false })
 }
 
 // 名称联想（FR-M2-05：300ms 防抖在模块内，失败静默）
@@ -798,7 +801,7 @@ async function handleExportReport(format) {
             <!-- 分页（FR-M2-01：稳定分页） -->
             <div v-if="lastQueryType === 'attr' && resultTotal > 0" class="pager">
               <button type="button" class="btn" :disabled="filterStore.page <= 1" @click="handlePageChange(-1)">上一页</button>
-              <span class="pager-info">第 {{ filterStore.page }} 页 / 共 {{ resultTotal }} 条</span>
+              <span class="pager-info">第 {{ filterStore.page }} 页 / 共 {{ Math.max(1, Math.ceil(resultTotal / filterStore.size)) }} 页（{{ resultTotal }} 条）</span>
               <button
                 type="button"
                 class="btn"
@@ -958,6 +961,13 @@ async function handleExportReport(format) {
   background: #334155;
   color: #f8fafc;
   cursor: pointer;
+}
+.btn:disabled,
+.btn:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: #334155;
+  border-color: #475569;
 }
 .btn:hover {
   background: #475569;
