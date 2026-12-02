@@ -202,7 +202,7 @@ function handleOpacityChange({ layerId, opacity }) {
 }
 
 // 设施检索处理（FR-M2-01：条件写入 filterStore，由模块统一组装）
-async function handleSearch() {
+async function handleSearch({ locate = true } = {}) {
   filterStore.setFilter({
     keyword: keyword.value,
     categoryL1: selectedCategory.value,
@@ -216,6 +216,10 @@ async function handleSearch() {
     const res = await searchByAttr()
     searchResults.value = res.list || []
     resultTotal.value = res.total
+    // 命中后定位到首个结果：否则有结果但地图不动，用户看不出查到的设施在哪
+    if (locate && searchResults.value.length > 0) {
+      flyToFeature(searchResults.value[0])
+    }
   } catch (err) {
     console.error('检索失败:', err)
     ElMessage.error('检索失败，请稍后重试')
@@ -231,14 +235,19 @@ function handlePageChange(delta) {
     return
   }
   filterStore.setPage(target)
-  handleSearch()
+  // 翻页不重新定位，避免视图乱跳
+  handleSearch({ locate: false })
 }
 
 // 名称联想（FR-M2-05：300ms 防抖在模块内，失败静默）
+// 高德联想返回的是武汉市全域，点进外区候选会飞到研究区外（那里没有底图瓦片），
+// 因此只保留三个研究区内的候选；外区设施用「查询设施」按钮仍可查到并定位。
 async function handleSuggestInput() {
   const { list } = await suggest(keyword.value)
-  suggestList.value = list
-  isSuggestOpen.value = list.length > 0
+  const inArea = new Set((dict.value.districts || []).map((d) => d.name))
+  const filtered = inArea.size > 0 ? list.filter((item) => inArea.has(item.district)) : list
+  suggestList.value = filtered
+  isSuggestOpen.value = filtered.length > 0
 }
 
 // 选中联想候选：zoom=16 定位；候选不在设施库时仅定位不弹面板（FR-M2-05 规则 4）
@@ -704,7 +713,7 @@ async function handleExportReport(format) {
                   placeholder="搜索设施名称（输入 2 字联想）..."
                   class="input-field"
                   @input="handleSuggestInput"
-                  @keyup.enter="handleSearch"
+                  @keyup.enter="handleSearch()"
                 />
                 <ul v-if="isSuggestOpen" class="suggest-list">
                   <li
@@ -737,7 +746,7 @@ async function handleExportReport(format) {
                 type="button"
                 class="btn btn-primary btn-block"
                 :disabled="isSearching"
-                @click="handleSearch"
+                @click="handleSearch()"
               >
                 {{ isSearching ? '正在查询...' : '查询设施' }}
               </button>
