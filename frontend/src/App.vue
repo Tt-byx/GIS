@@ -15,6 +15,7 @@ import {
   changeOpacity,
   applyLayerState,
 } from '@/modules/map-base'
+import { getMap } from '@/core/mapInstance'
 import LayerTree from '@/components/LayerTree.vue'
 import MapLegend from '@/components/MapLegend.vue'
 import PanelShell from '@/components/PanelShell.vue'
@@ -132,7 +133,22 @@ const panelDict = computed(() => {
 })
 
 onMounted(async () => {
-  const map = ensureMap('map')
+  // ensureMap 首次调用会同步返回 null（内部 initMap 是异步的），必须等 map:ready 再取实例，
+  // 否则下面 map.on(...) 抛 TypeError 会中断整个 mounted 钩子，导致字典/图表/设施层全部不加载
+  let map = ensureMap('map')
+  if (!map) {
+    map = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(getMap()), 10000)
+      eventBus.on(EVENTS.MAP_READY, () => {
+        clearTimeout(timer)
+        resolve(getMap())
+      })
+    })
+  }
+  if (!map) {
+    console.error('地图初始化超时，跳过依赖地图的初始化步骤')
+    return
+  }
 
   // 监听要素选中事件，打开右侧属性面板（载荷为完整设施对象）
   eventBus.on(EVENTS.FEATURE_SELECT, (feature) => {
@@ -157,17 +173,6 @@ onMounted(async () => {
   // 地图点击分发：点选查 / 框选取角点 / 周边取中心
   map.on('click', handleMapClick)
 
-  // 设施点数据层（R4 集成件）：全量拉取 + 五类分类符号图层 + 登记 facility-*
-  try {
-    const { counts } = await loadFacilityLayers()
-    facilityCounts.value = counts
-    applyLayerState()
-    ElMessage.success(`设施点加载完成：${Object.values(counts).reduce((sum, n) => sum + n, 0)} 条`)
-  } catch (err) {
-    console.error('设施点图层加载失败:', err)
-    ElMessage.error('设施图层加载失败，请检查地图服务')
-  }
-
   // 字典（API-01）：下拉数据源；失败静默降级为静态大类选项
   try {
     dict.value = await fetchDict()
@@ -183,6 +188,17 @@ onMounted(async () => {
   } catch (err) {
     console.error('统计数据加载失败:', err)
   }
+  // 设施点数据层（R4 集成件）：全量拉取 + 五类分类符号图层 + 登记 facility-*
+  try {
+    const { counts } = await loadFacilityLayers()
+    facilityCounts.value = counts
+    applyLayerState()
+    ElMessage.success(`设施点加载完成：${Object.values(counts).reduce((sum, n) => sum + n, 0)} 条`)
+  } catch (err) {
+    console.error('设施点图层加载失败:', err)
+    ElMessage.error('设施图层加载失败，请检查地图服务')
+  }
+
 })
 
 /** 打开属性面板（15 字段，字典译名） */
