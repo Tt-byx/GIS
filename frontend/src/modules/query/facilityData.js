@@ -13,6 +13,7 @@ import { createFeatureServer } from '@/core/serviceFactory'
 import { LAYERS } from '@/config'
 import { CATEGORY_SYMBOLS, CATEGORY_ORDER, shapeToHtml } from '@/config/symbols'
 import { mapGdbFeature } from './spatialQuery'
+import { fetchFacilities } from '@/api/facility'
 
 /** 设施子图层号（LAYERS.LAYER_FACILITY = 'wh_facility/0'） */
 const FACILITY_SUB_LAYER_ID = String(LAYERS.LAYER_FACILITY).split('/')[1] || '0'
@@ -26,23 +27,69 @@ export const FACILITY_LAYER_IDS = CATEGORY_ORDER.map((code) => `facility-${code.
 /** @type {Array<object> | null} 已加载的全量设施（02 §6.2 结构），供热力/聚合/图表复用 */
 let facilityCache = null
 
+/** zondy queryFeatures 的超时：该 SDK 在本环境不回调（见 docs 缺陷记录），不能无限等 */
+const ZONDY_TIMEOUT_MS = 4000
+/** 走 API-02 兜底时的每页条数（契约上限 200） */
+const API_PAGE_SIZE = 200
+
 /**
- * 从要素服务拉取全部设施并映射为契约结构（02 §6.2）。
+ * 经 zondy 要素服务拉取（原始路径）。SDK 可能既不成功也不失败，因此套超时。
+ * @returns {Promise<Array<object> | null>} 超时或异常返回 null
+ */
+function fetchViaZondy() {
+  return Promise.race([
+    new Promise((resolve) => {
+      try {
+        const server = createFeatureServer()
+        server.queryFeatures(
+          {
+            layerId: FACILITY_SUB_LAYER_ID,
+            returnGeometry: true,
+            outSrs: 'EPSG:4490',
+            resultRecordCount: ALL_FACILITIES_LIMIT,
+          },
+          (res) => {
+            const featureSet = res && res.data && res.data.featureSet
+            const features = featureSet && Array.isArray(featureSet.features) ? featureSet.features : []
+            resolve(features.length ? features.map(mapGdbFeature) : null)
+          },
+          () => resolve(null),
+        )
+      } catch (err) {
+        console.warn('要素服务查询异常，改用 API-02 兜底', err)
+        resolve(null)
+      }
+    }),
+    new Promise((resolve) => setTimeout(() => resolve(null), ZONDY_TIMEOUT_MS)),
+  ])
+}
+
+/**
+ * 经后端 API-02 分页拉全量（契约上限 200/页，并行取剩余页）。
+ * @returns {Promise<Array<object>>}
+ */
+async function fetchViaApi() {
+  const first = await fetchFacilities({ page: 1, size: API_PAGE_SIZE })
+  const total = Number(first.total) || 0
+  const firstList = first.list || []
+  const pages = Math.max(1, Math.ceil(total / API_PAGE_SIZE))
+  if (pages === 1) return firstList
+  const restPages = Array.from({ length: pages - 1 }, (_, i) => i + 2)
+  const rest = await Promise.all(
+    restPages.map((page) => fetchFacilities({ page, size: API_PAGE_SIZE })),
+  )
+  return firstList.concat(...rest.map((r) => r.list || []))
+}
+
+/**
+ * 拉取全部设施并映射为契约结构（02 §6.2）。
+ * 优先 zondy 要素服务；该 SDK 无回调时回落到后端 API-02，保证初始化不被卡死。
  * @returns {Promise<Array<object>>}
  */
 export async function fetchAllFacilities() {
-  const server = createFeatureServer()
-  const res = await server.queryFeatures({
-    layerId: FACILITY_SUB_LAYER_ID,
-    returnGeometry: true,
-    outSrs: 'EPSG:4490',
-    resultRecordCount: ALL_FACILITIES_LIMIT,
-  })
-  const featureSet = res && res.data && res.data.featureSet
-  const features = featureSet && Array.isArray(featureSet.features) ? featureSet.features : []
-  return features
-    .map(mapGdbFeature)
-    .filter((item) => Number.isFinite(item.lon) && Number.isFinite(item.lat))
+  const viaZondy = await fetchViaZondy()
+  const raw = viaZondy && viaZondy.length ? viaZondy : await fetchViaApi()
+  return raw.filter((item) => Number.isFinite(item.lon) && Number.isFinite(item.lat))
 }
 
 /**
