@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""用车道网补步行图的缺口区域（当前用于青山区）
+"""用车道网补步行图的覆盖缺口
 
 背景
 ----
-`07_fetch_walk_graph.py` 用 Overpass 抓步行网。2026-12-02 夜间 Overpass 主站 403、
-镜像 504/502 反复失败，武昌、汉阳抓到了，青山反复拿不到；而青山有 984 个设施，
-缺了它步行服务区对青山等于没有。
+`07_fetch_walk_graph.py` 抓 OSM 步行网。2026-12-02 夜间 Overpass 主站 403、镜像 504/502，
+青山东部、洪山东部反复拿不到，这些地方的设施吸附不到步行节点，服务区接口直接返回 2002。
 
-兜底做法：把车行图（`study_area_drive.graphml`）里落在缺口范围内的边，按步行规则
-（双向、保留 length/geometry）并入步行图。精度不如真步行网（缺人行道、天桥、楼梯），
-但设施能吸附、服务区能算；Overpass 恢复后重跑 07 覆盖同名文件即可升级。
+做法
+----
+遍历车行图（`study_area_drive.graphml`），把**落在步行图覆盖缺口**（两端附近 500 m 内
+没有任何步行节点）的边补进步行图，边属性标 `highway=drive-patched` 便于日后甄别。
+这样既保住已有真步行网的精度，又让缺口区域至少能跑出基于车道的等时圈。
 
 用法
 ----
@@ -21,7 +22,9 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -33,33 +36,52 @@ ROOT = Path(__file__).resolve().parents[1]
 WALK = ROOT / "data" / "road" / "study_area_walk.graphml"
 DRIVE = ROOT / "data" / "road" / "study_area_drive.graphml"
 
-#: 青山区大致外包框（lon_min, lat_min, lon_max, lat_max）
-DEFAULT_BBOX = (114.33, 30.55, 114.47, 30.67)
 GRID = 6
+#: 端点周围多远没有步行节点就算"缺口"（米）
+GAP_METERS = 500.0
+#: 粗略米/度，用于快速距离判断
+M_PER_LON = 96000.0
+M_PER_LAT = 111000.0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="用车行网补步行图缺口")
-    ap.add_argument("--bbox", nargs=4, type=float, default=DEFAULT_BBOX,
-                    metavar=("LON_MIN", "LAT_MIN", "LON_MAX", "LAT_MAX"))
+    ap = argparse.ArgumentParser(description="用车行网补步行图覆盖缺口")
+    ap.add_argument("--bbox", nargs=4, type=float, default=None,
+                    metavar=("LON_MIN", "LAT_MIN", "LON_MAX", "LAT_MAX"),
+                    help="可选：只在指定范围内补（默认补全部缺口）")
     args = ap.parse_args()
-    lon_min, lat_min, lon_max, lat_max = args.bbox
 
     if not WALK.is_file() or not DRIVE.is_file():
         print("缺少步行图或车行图")
         return 1
 
-    walk = ox_load = nx.read_graphml(WALK)
+    walk = nx.read_graphml(WALK)
     drive = nx.read_graphml(DRIVE)
     print(f"现有步行图：节点 {walk.number_of_nodes()} / 边 {walk.number_of_edges()}")
 
-    def inside(x: float, y: float) -> bool:
-        return lon_min <= x <= lon_max and lat_min <= y <= lat_max
-
-    # 复用步行图里已有的节点坐标，端点重合时直接接上（不另建重复节点）
+    # 步行节点空间索引（0.01° 一格 ≈ 1 km），判断"附近有没有步行网"
+    cells: dict[tuple[int, int], list[tuple[float, float]]] = defaultdict(list)
     existing: dict[tuple[float, float], object] = {}
     for nid, d in walk.nodes(data=True):
-        existing[(round(float(d["x"]), GRID), round(float(d["y"]), GRID))] = nid
+        x, y = float(d["x"]), float(d["y"])
+        cells[(int(x * 100), int(y * 100))].append((x, y))
+        existing[(round(x, GRID), round(y, GRID))] = nid
+
+    def near_walk(x: float, y: float) -> bool:
+        gx, gy = int(x * 100), int(y * 100)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for px, py in cells.get((gx + dx, gy + dy), ()):
+                    if math.hypot((x - px) * M_PER_LON, (y - py) * M_PER_LAT) <= GAP_METERS:
+                        return True
+        return False
+
+    bbox = args.bbox
+
+    def inside(x: float, y: float) -> bool:
+        if bbox is None:
+            return True
+        return bbox[0] <= x <= bbox[2] and bbox[1] <= y <= bbox[3]
 
     next_id = -1
     added_nodes = 0
@@ -82,14 +104,22 @@ def main() -> int:
         vx, vy = float(drive.nodes[v]["x"]), float(drive.nodes[v]["y"])
         if not (inside(ux, uy) and inside(vx, vy)):
             continue
+        # 两端只要有一端已覆盖，就不补（避免把车道塞进已精细的步行区）
+        if near_walk(ux, uy) or near_walk(vx, vy):
+            continue
         length = float(d.get("length") or 0)
         if length <= 0:
             continue
-        geometry = d.get("geometry") or ""
+        # 车行图里有少量边的权值与端点几何严重不符（简化边/跨区边），
+        # 直接补进来会造出"走 12 m 到 12 km 外"的捷径，服务区会一下铺满全城，因此跳过
+        straight = math.hypot((vx - ux) * M_PER_LON, (vy - uy) * M_PER_LAT)
+        if straight > length * 1.5 + 100:
+            continue
         a = node_of(ux, uy)
         b = node_of(vx, vy)
         if a == b or walk.has_edge(a, b):
             continue
+        geometry = d.get("geometry") or ""
         walk.add_edge(a, b, length=length, geometry=geometry, highway="drive-patched", oneway=0)
         walk.add_edge(b, a, length=length, geometry=geometry, highway="drive-patched", oneway=0)
         added_edges += 2

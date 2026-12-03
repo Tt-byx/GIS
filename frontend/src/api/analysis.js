@@ -30,6 +30,7 @@ export async function fetchServiceArea(params) {
  * @param {string} params.decay 衰减函数类型 GAUSSIAN/LINEAR/BINARY（必填）
  * @param {string} [params.capacityField='CAPACITY'] 供给量字段
  * @param {string} [params.districtCode] 限定行政区
+ * @param {string} [params.bbox] 限定矩形范围 "minLon,minLat,maxLon,maxLat"（与 districtCode 同时给时取交集）
  * @returns {Promise<object>} { taskId, elapsedMs, decay, stats, breaks, results }
  */
 export async function fetchAccessibility(params) {

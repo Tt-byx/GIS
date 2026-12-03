@@ -1,5 +1,6 @@
 package com.example.gis.service;
 
+import com.example.gis.common.BizException;
 import com.example.gis.service.AccessibilityService.Computation;
 import com.example.gis.service.AccessibilityService.Decay;
 import com.example.gis.service.AccessibilityService.Link;
@@ -13,6 +14,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 /**
@@ -143,6 +145,41 @@ class AccessibilityServiceTest {
         // 不传数据版本时保持历史任务的指纹形态（无 dataVersion 键），
         // 使「新版本首次调用必然重算、旧缓存自动失效」同时成立
         assertThat(service.fingerprint("CHC", 10, Decay.GAUSSIAN, null)).doesNotContain("dataVersion");
+    }
+
+    @Test
+    @DisplayName("bbox 入指纹：同一矩形不同框不能命中同一份缓存")
+    void fingerprintShouldIncludeBbox() {
+        AccessibilityService service = new AccessibilityService(null, new ObjectMapper());
+
+        String a = service.fingerprint("HSP", 15, Decay.GAUSSIAN, null, "114.4682,30.6002,114.4927,30.6152", null);
+        String b = service.fingerprint("HSP", 15, Decay.GAUSSIAN, null, "114.3000,30.5000,114.3200,30.5200", null);
+        assertThat(a).isNotEqualTo(b).contains("bbox");
+
+        // 只有空格差异视为同一范围，避免前端格式化差异把缓存拆成两份
+        String spaced = service.fingerprint("HSP", 15, Decay.GAUSSIAN, null,
+                "114.4682, 30.6002, 114.4927, 30.6152", null);
+        assertThat(spaced).isEqualTo(a);
+
+        // 不带框时保持历史指纹形态，旧缓存仍可命中
+        assertThat(service.fingerprint("HSP", 15, Decay.GAUSSIAN, null)).doesNotContain("bbox");
+    }
+
+    @Test
+    @DisplayName("parseBbox：空值不限范围，非法格式 1002，越界/非有序 1003")
+    void parseBboxShouldValidate() {
+        assertThat(AccessibilityService.parseBbox(null)).isNull();
+        assertThat(AccessibilityService.parseBbox("  ")).isNull();
+        assertThat(AccessibilityService.parseBbox("114.1,30.1,114.2,30.2"))
+                .containsExactly(114.1, 30.1, 114.2, 30.2);
+
+        assertThatThrownBy(() -> AccessibilityService.parseBbox("114.1,30.1,114.2"))
+                .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> AccessibilityService.parseBbox("114.1,30.1,114.2,abc"))
+                .isInstanceOf(BizException.class);
+        // minLon > maxLon（顺序颠倒）
+        assertThatThrownBy(() -> AccessibilityService.parseBbox("114.5,30.1,114.2,30.2"))
+                .isInstanceOf(BizException.class);
     }
 
     @Test

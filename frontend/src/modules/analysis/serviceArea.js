@@ -237,5 +237,11 @@ export function renderServiceAreaLayer(serviceAreaResult, options = {}) {
   })
 
   group.addTo(map)
+  // 服务区面置于设施点/查询高亮之下：否则半透明面会盖住红环，看起来像高亮没了
+  group.eachLayer((layer) => {
+    if (layer && typeof layer.bringToBack === 'function') {
+      layer.bringToBack()
+    }
+  })
   return group
 }

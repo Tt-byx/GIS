@@ -403,6 +403,7 @@
 | `thresholds` | int[] | 是 | 长度 1–3，值 ∈ {5,10,15} | — | 分钟阈值 |
 | `districtCode` | string | 否 | 三区之一 | 空 | 限定行政区 |
 | `dissolve` | boolean | 否 | — | `true` | 是否融合 |
+| `bbox` | string | 否 | `minLon,minLat,maxLon,maxLat` | 空 | 分析范围。给定后只把落在该矩形内的设施作为服务区中心（用于"先圈区域再看覆盖"）；空值 = 整个研究区 |
 
 ```json
 { "categoryL2": "CHC", "travelMode": "WALK",
@@ -447,6 +448,7 @@
 4. 结果几何 MUST 为沿路网生成，判定标准：圆度 = `面积 / (周长²/4π)` < 0.95。
 5. 相同 `params` 24 小时内 MUST 命中缓存，返回相同 `taskId`，`elapsedMs` 为 0。
 6. 任务 MUST 先写 `ANALYSIS_TASK`（`RUNNING`），完成后更新为 `SUCCESS`/`FAILED`/`TIMEOUT`。
+7. `bbox` 格式非法 → `1001`；`min ≥ max` 或超出经纬度范围 → `1002`；范围内无该类设施 → `2001`。
 
 **错误情形**
 

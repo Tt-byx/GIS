@@ -134,6 +134,7 @@ public class ServiceAreaService {
         List<Integer> thresholds = normalizeThresholds(req.getThresholds());
         String categoryL2 = requireCategory(req.getCategoryL2());
         String districtCode = blankToNull(req.getDistrictCode());
+        double[] bbox = parseBbox(req.getBbox());
 
         List<Point> residents = loadResidents(districtCode);
         if (residents.isEmpty()) {
@@ -150,8 +151,10 @@ public class ServiceAreaService {
             return cached;
         }
 
-        List<Facility> facilities = loadFacilities(categoryL2, districtCode);
+        List<Facility> facilities = loadFacilities(categoryL2, districtCode, bbox);
         if (facilities.isEmpty()) {
+            // 指定了分析范围时给更具体的提示：多半是框里没有这类设施
+            log.warn("服务区无设施 categoryL2={} district={} bbox={}", categoryL2, districtCode, req.getBbox());
             throw new BizException(ErrorCode.NOT_FOUND);
         }
 
@@ -427,6 +430,35 @@ public class ServiceAreaService {
         return upper;
     }
 
+    /**
+     * 解析可选的分析范围 {@code minLon,minLat,maxLon,maxLat}。
+     * 空值返回 null（= 不限范围）；格式错 1001；顺序或取值越界 1002。
+     */
+    static double[] parseBbox(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String[] parts = text.split(",");
+        if (parts.length != 4) {
+            throw new BizException(ErrorCode.INVALID_PARAM);
+        }
+        double[] box = new double[4];
+        for (int i = 0; i < 4; i++) {
+            try {
+                box[i] = Double.parseDouble(parts[i].trim());
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.INVALID_PARAM);
+            }
+        }
+        boolean ordered = box[0] < box[2] && box[1] < box[3];
+        boolean inRange = Math.abs(box[0]) <= 180 && Math.abs(box[2]) <= 180
+                && Math.abs(box[1]) <= 90 && Math.abs(box[3]) <= 90;
+        if (!ordered || !inRange) {
+            throw new BizException(ErrorCode.OUT_OF_RANGE);
+        }
+        return box;
+    }
+
     /** 参数指纹：键排序后序列化，保证同参数同指纹。 */
     private String fingerprint(ServiceAreaReq req, List<Integer> thresholds,
                                String categoryL2, String districtCode) {
@@ -435,6 +467,7 @@ public class ServiceAreaService {
         canonical.put("travelMode", req.getTravelMode().toUpperCase());
         canonical.put("thresholds", thresholds);
         canonical.put("districtCode", districtCode);
+        canonical.put("bbox", req.getBbox() == null ? "" : req.getBbox().replace(" ", ""));
         canonical.put("dissolve", req.getDissolve() == null || req.getDissolve());
         try {
             return objectMapper.writeValueAsString(canonical);
@@ -514,7 +547,7 @@ public class ServiceAreaService {
 
     // ================================================================ 数据装载
 
-    private List<Facility> loadFacilities(String categoryL2, String districtCode) {
+    private List<Facility> loadFacilities(String categoryL2, String districtCode, double[] bbox) {
         Path file = resolveDataFile("clean/facility_clean.csv");
         List<Facility> facilities = new ArrayList<>();
         try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
@@ -540,10 +573,13 @@ public class ServiceAreaService {
                 if (districtCode != null && !districtCode.equals(cells.get(iDistrict).trim())) {
                     continue;
                 }
-                facilities.add(new Facility(
-                        cells.get(iCode).trim(),
-                        parseDouble(cells.get(iLon)),
-                        parseDouble(cells.get(iLat))));
+                double lon = parseDouble(cells.get(iLon));
+                double lat = parseDouble(cells.get(iLat));
+                // 分析范围：只留框内的设施当中心点
+                if (bbox != null && (lon < bbox[0] || lon > bbox[2] || lat < bbox[1] || lat > bbox[3])) {
+                    continue;
+                }
+                facilities.add(new Facility(cells.get(iCode).trim(), lon, lat));
             }
         } catch (IOException e) {
             throw new BizException(ErrorCode.DATA_NOT_READY, e);

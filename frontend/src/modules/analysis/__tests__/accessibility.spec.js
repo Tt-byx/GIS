@@ -195,4 +195,39 @@ describe('FR-M4-04 2SFCA 可达性分析与可视化', () => {
     const radiusLevel5 = circleMarkerMock.mock.calls[1][1].radius
     expect(radiusLevel1).toBeLessThan(radiusLevel5)
   })
+  it('框选范围 bbox 必须透传到请求体（否则前端显示"框选范围"但后端算全域）', async () => {
+    fetchAccessibilityMock.mockResolvedValue({
+      taskId: 'AC-20261203-0099',
+      elapsedMs: 10,
+      decay: 'GAUSSIAN',
+      breaks: [0, 0.1, 0.2, 0.3, 0.4, 0.5],
+      stats: { min: 0, max: 0.5, mean: 0.2, p50: 0.2 },
+      results: [],
+    })
+
+    await runAccessibility({
+      categoryL2: 'HSP',
+      thresholdMinutes: 15,
+      decay: 'GAUSSIAN',
+      bbox: '114.4682,30.6002,114.4927,30.6152',
+    })
+
+    expect(fetchAccessibilityMock).toHaveBeenCalledTimes(1)
+    expect(fetchAccessibilityMock.mock.calls[0][0].bbox).toBe('114.4682,30.6002,114.4927,30.6152')
+  })
+
+  it('未框选时请求体不带 bbox 字段（不污染历史缓存指纹）', async () => {
+    fetchAccessibilityMock.mockResolvedValue({
+      taskId: 'AC-20261203-0098',
+      elapsedMs: 10,
+      decay: 'GAUSSIAN',
+      breaks: [0, 0.1, 0.2, 0.3, 0.4, 0.5],
+      stats: { min: 0, max: 0.5, mean: 0.2, p50: 0.2 },
+      results: [],
+    })
+
+    await runAccessibility({ categoryL2: 'HSP', thresholdMinutes: 15, decay: 'GAUSSIAN' })
+
+    expect(fetchAccessibilityMock.mock.calls[0][0]).not.toHaveProperty('bbox')
+  })
 })

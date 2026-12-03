@@ -174,25 +174,27 @@ public class AccessibilityService {
         requireCapacityField(req.getCapacityField());
         String categoryL2 = requireCategory(req.getCategoryL2());
         String districtCode = blankToNull(req.getDistrictCode());
+        double[] bbox = parseBbox(req.getBbox());
 
         Path matrix = requireMatrix();
         Path baseDir = resolveDir(dataDir);
         Path facilityFile = requireDataFile(baseDir.resolve("clean").resolve("facility_clean.csv"), "设施清洗表");
         Path residentFile = requireDataFile(baseDir.resolve("clean").resolve("residential_clean.csv"), "居住点清洗表");
 
-        List<Facility> facilities = loadFacilities(facilityFile, categoryL2, districtCode);
+        List<Facility> facilities = loadFacilities(facilityFile, categoryL2, districtCode, bbox);
         if (facilities.isEmpty()) {
-            log.info("可达性分析无设施 categoryL2={} districtCode={}", categoryL2, districtCode);
+            log.info("可达性分析无设施 categoryL2={} districtCode={} bbox={}",
+                    categoryL2, districtCode, req.getBbox());
             throw new BizException(ErrorCode.NOT_FOUND);
         }
-        List<Resident> residents = loadResidents(residentFile, districtCode);
+        List<Resident> residents = loadResidents(residentFile, districtCode, bbox);
         if (residents.isEmpty()) {
             throw new BizException(ErrorCode.DATA_NOT_READY);
         }
 
         // A-25：相同 params 24h 内复用上一次成功结果，不再新建任务；
         // 指纹带数据版本，矩阵或清洗表重生成后旧缓存自动失效
-        String fingerprint = fingerprint(categoryL2, threshold, decay, districtCode,
+        String fingerprint = fingerprint(categoryL2, threshold, decay, districtCode, req.getBbox(),
                 dataVersion(matrix, facilityFile, residentFile));
         boolean capacityFallback = facilities.stream()
                 .anyMatch(f -> f.capacity() == null || f.capacity() == 0);
@@ -346,9 +348,46 @@ public class AccessibilityService {
         return path;
     }
 
+    // ---------------------------------------------------------------- 分析范围
+
+    /**
+     * 解析 {@code minLon,minLat,maxLon,maxLat}，空串返回 null（= 不限范围）。
+     * 与 API-05 同口径：4 段、按位有序、经纬度在合法区间内。
+     */
+    static double[] parseBbox(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String[] parts = text.split(",");
+        if (parts.length != 4) {
+            throw new BizException(ErrorCode.INVALID_PARAM);
+        }
+        double[] box = new double[4];
+        for (int i = 0; i < 4; i++) {
+            try {
+                box[i] = Double.parseDouble(parts[i].trim());
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.INVALID_PARAM);
+            }
+        }
+        boolean ordered = box[0] < box[2] && box[1] < box[3];
+        boolean inRange = Math.abs(box[0]) <= 180 && Math.abs(box[2]) <= 180
+                && Math.abs(box[1]) <= 90 && Math.abs(box[3]) <= 90;
+        if (!ordered || !inRange) {
+            throw new BizException(ErrorCode.OUT_OF_RANGE);
+        }
+        return box;
+    }
+
+    /** 点是否落在框内；bbox 为 null 时一律为 true（不限范围）。 */
+    private static boolean inBbox(double[] bbox, double lon, double lat) {
+        return bbox == null
+                || (lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3]);
+    }
+
     // ---------------------------------------------------------------- 装载
 
-    private List<Facility> loadFacilities(Path file, String categoryL2, String districtCode) {
+    private List<Facility> loadFacilities(Path file, String categoryL2, String districtCode, double[] bbox) {
         List<Facility> facilities = new ArrayList<>();
         try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             Map<String, Integer> header = readHeader(reader);
@@ -375,12 +414,18 @@ public class AccessibilityService {
                 if (districtCode != null && !districtCode.equals(district)) {
                     continue;
                 }
+                double lon = parseDouble(cells.get(iLon));
+                double lat = parseDouble(cells.get(iLat));
+                // 分析范围：只留框内设施（否则框外设施会把框内人口的供需比摊薄）
+                if (!inBbox(bbox, lon, lat)) {
+                    continue;
+                }
                 facilities.add(new Facility(
                         cells.get(iCode).trim(),
                         district,
                         parseNullableDouble(cells.get(iCapacity)),
-                        parseDouble(cells.get(iLon)),
-                        parseDouble(cells.get(iLat))));
+                        lon,
+                        lat));
             }
         } catch (IOException e) {
             throw new BizException(ErrorCode.DATA_NOT_READY, e);
@@ -388,7 +433,7 @@ public class AccessibilityService {
         return facilities;
     }
 
-    private List<Resident> loadResidents(Path file, String districtCode) {
+    private List<Resident> loadResidents(Path file, String districtCode, double[] bbox) {
         List<Resident> residents = new ArrayList<>();
         try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             Map<String, Integer> header = readHeader(reader);
@@ -412,13 +457,19 @@ public class AccessibilityService {
                 if (districtCode != null && !districtCode.equals(district)) {
                     continue;
                 }
+                double lon = parseDouble(cells.get(iLon));
+                double lat = parseDouble(cells.get(iLat));
+                // 分析范围：只输出框内居住点（框外点不参与统计与分级）
+                if (!inBbox(bbox, lon, lat)) {
+                    continue;
+                }
                 residents.add(new Resident(
                         cells.get(iCode).trim(),
                         cells.get(iName).trim(),
                         district,
                         parseDouble(cells.get(iPop)),
-                        parseDouble(cells.get(iLon)),
-                        parseDouble(cells.get(iLat))));
+                        lon,
+                        lat));
             }
         } catch (IOException e) {
             throw new BizException(ErrorCode.DATA_NOT_READY, e);
@@ -511,20 +562,30 @@ public class AccessibilityService {
      * 只取真正影响结果的项；{@code capacityField} 目前恒为 CAPACITY，仍显式入指纹，避免将来漏算。
      */
     String fingerprint(String categoryL2, int threshold, Decay decay, String districtCode) {
-        return fingerprint(categoryL2, threshold, decay, districtCode, null);
+        return fingerprint(categoryL2, threshold, decay, districtCode, null, null);
+    }
+
+    /** 带数据版本的指纹。 */
+    String fingerprint(String categoryL2, int threshold, Decay decay, String districtCode,
+                       String dataVersion) {
+        return fingerprint(categoryL2, threshold, decay, districtCode, null, dataVersion);
     }
 
     /**
-     * 带数据版本的指纹。
+     * 带分析范围与数据版本的指纹。
      *
-     * <p><b>为什么必须带</b>：A-25 的缓存键只看请求参数时，换了 OD 矩阵仍会命中上一版矩阵算出的分数
-     * （2026-12-01 R6 把 {@code od.matrixPath} 从 {@code ./data/od_matrix.csv} 切到
+     * <p><b>bbox 必须入指纹</b>：否则"同中类同阈值、只是换了个框"会命中上一框的缓存，
+     * 返回的点位和统计量都是另一个区域的，前端看起来像"范围没生效"。
+     * 空格统一剔除，避免同一矩形因格式差异产生两个指纹。
+     *
+     * <p><b>为什么还要带数据版本</b>：A-25 的缓存键只看请求参数时，换了 OD 矩阵仍会命中上一版矩阵
+     * 算出的分数（2026-12-01 R6 把 {@code od.matrixPath} 从 {@code ./data/od_matrix.csv} 切到
      * {@code ./data/od/od_matrix.csv}，两份矩阵同一对 (fac,res) 的通行时间差 4 倍，
      * 但居住点数都是 3041，仅比对点数发现不了）。
      * 把矩阵与两张清洗表的大小+mtime 纳入指纹后，数据一换指纹即变，旧任务自然不再命中。
      */
     String fingerprint(String categoryL2, int threshold, Decay decay, String districtCode,
-                       String dataVersion) {
+                       String bbox, String dataVersion) {
         Map<String, Object> canonical = new TreeMap<>();
         canonical.put("categoryL2", categoryL2);
         canonical.put("thresholdMinutes", threshold);
@@ -532,6 +593,9 @@ public class AccessibilityService {
         canonical.put("capacityField", CAPACITY_FIELD);
         if (districtCode != null) {
             canonical.put("districtCode", districtCode);
+        }
+        if (bbox != null && !bbox.isBlank()) {
+            canonical.put("bbox", bbox.replace(" ", ""));
         }
         if (dataVersion != null && !dataVersion.isBlank()) {
             canonical.put("dataVersion", dataVersion);

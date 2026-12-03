@@ -32,4 +32,10 @@ public class AccessibilityReq {
 
     /** 限定行政区，可选。 */
     private String districtCode;
+
+    /**
+     * 分析范围矩形，格式 {@code minLon,minLat,maxLon,maxLat}（与 API-05 一致），可选。
+     * 与 {@code districtCode} 同时给时取交集：先按区筛，再按框裁。
+     */
+    private String bbox;
 }

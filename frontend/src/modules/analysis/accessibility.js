@@ -4,8 +4,19 @@
  */
 import * as turf from '@turf/turf'
 import { fetchAccessibility } from '@/api/analysis'
-import { CLASS_BREAK_COLORS } from '@/config/symbols'
 import { getMap } from '@/core/mapInstance'
+
+/**
+ * 可达性分级配色（绿系 5 级，级别越高越深）。
+ *
+ * 为什么不用 `CLASS_BREAK_COLORS`（蓝系）：那套色带是 M3 街道/区分级设色专用，
+ * 叠加在同为蓝系的底图与设施符号上，可达性点几乎看不出层次；改用绿系后，
+ * 「计算范围 = 绿色点」一眼可辨，且图例不涉及本图层（分析不改 legendMode），不会自相矛盾。
+ */
+export const ACCESS_LEVEL_COLORS = ['#86EFAC', '#4ADE80', '#22C55E', '#16A34A', '#166534']
+
+/** 分级点描边色（深绿，压住亮色填充的边缘） */
+const DOT_STROKE = '#14532D'
 
 /** 合法阈值下拉选项（FR-M4-04 规则 5 / DoD 3：仅 5/10/15 三项） */
 export const VALID_THRESHOLDS = [5, 10, 15]
@@ -35,8 +46,8 @@ export function formatBreakLabels(breaks = []) {
 /**
  * 运行 2SFCA 可达性分析
  *
- * 请求体严格按契约 §8 只发 5 个字段（categoryL2 / thresholdMinutes / decay /
- * capacityField / districtCode）。categoryL1 只是本地展示用的类目标签，契约里没有这个
+ * 请求体严格按契约 §8 只发 6 个字段（categoryL2 / thresholdMinutes / decay /
+ * capacityField / districtCode / bbox）。categoryL1 只是本地展示用的类目标签，契约里没有这个
  * 入参，绝不能塞进请求体——多了后端虽会忽略，但会让「前端发的」和「契约写的」漂移。
  *
  * @param {object} params
@@ -46,6 +57,7 @@ export function formatBreakLabels(breaks = []) {
  * @param {string} [params.decay='GAUSSIAN'] 衰减函数类型 GAUSSIAN/LINEAR/BINARY
  * @param {string} [params.capacityField] 规模字段，契约默认 CAPACITY
  * @param {string} [params.districtCode] 限定行政区
+ * @param {string} [params.bbox] 地图框选范围 "minLon,minLat,maxLon,maxLat"（与区取交集）
  * @returns {Promise<object>} 分析结果与面板统计对象
  */
 export async function runAccessibility({
@@ -55,6 +67,7 @@ export async function runAccessibility({
   decay = 'GAUSSIAN',
   capacityField,
   districtCode,
+  bbox,
 } = {}) {
   // 校验阈值是否合法（DoD 3）
   const numThreshold = Number(thresholdMinutes)
@@ -71,6 +84,7 @@ export async function runAccessibility({
     }
     if (capacityField) payload.capacityField = capacityField
     if (districtCode) payload.districtCode = districtCode
+    if (bbox) payload.bbox = bbox
 
     const data = await fetchAccessibility(payload)
 
@@ -87,7 +101,7 @@ export async function runAccessibility({
         unitName: item.unitName,
         score: item.score,
         level: clampedLevel,
-        color: CLASS_BREAK_COLORS[clampedLevel - 1],
+        color: ACCESS_LEVEL_COLORS[clampedLevel - 1],
       })
     })
     const featureCollection = turf.featureCollection(features)
@@ -174,16 +188,17 @@ export function renderAccessibilityLayer(accessibilityResult) {
   results.forEach((item) => {
     const level = Number(item.level ?? 1)
     const clampedLevel = Math.min(Math.max(level, 1), 5)
-    const color = CLASS_BREAK_COLORS[clampedLevel - 1]
-    // 规则 3: 圆形符号 + 分级色，半径随 level 递增 (4, 6, 8, 10, 12)
-    const radius = 3 + clampedLevel * 2
+    const color = ACCESS_LEVEL_COLORS[clampedLevel - 1]
+    // 绿色高亮：半径随 level 递增（7/9/11/13/15），比居住点底图（4.5）明显大一档，
+    // 既表示分级，也让"这次参与计算的居住点"从底图上跳出来
+    const radius = 5 + clampedLevel * 2
 
     const marker = globalThis.L.circleMarker([item.lat, item.lon], {
       radius,
-      color,
+      color: DOT_STROKE,
       weight: 1.5,
       fillColor: color,
-      fillOpacity: 0.85,
+      fillOpacity: 0.9,
     })
 
     if (item.unitName) {

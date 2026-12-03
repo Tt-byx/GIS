@@ -36,6 +36,13 @@ public class ServiceAreaReq {
     /** 可选：限定行政区 code */
     private String districtCode;
 
+    /**
+     * 可选：分析范围，格式 {@code minLon,minLat,maxLon,maxLat}（WGS84 度）。
+     * 给定后只把落在该矩形内的设施点当作服务区中心；
+     * 用于"先圈一块区域，再看这块区域里这类设施的覆盖情况"。
+     */
+    private String bbox;
+
     /** 是否融合（默认 true） */
     private Boolean dissolve = true;
 }
