@@ -29,8 +29,19 @@ let facilityCache = null
 
 /** zondy queryFeatures 的超时：该 SDK 在本环境不回调（见 docs 缺陷记录），不能无限等 */
 const ZONDY_TIMEOUT_MS = 4000
-/** 走 API-02 兜底时的每页条数（契约上限 200） */
+/** 走 API-02 兜底时的每页条数（契约上限 200，实测 size>200 直接返回 1002 参数错误） */
 const API_PAGE_SIZE = 200
+/**
+ * 分页并发数。
+ *
+ * 为什么不能一次全发：5534 条要 28 页，全部并发会瞬间占满后端连接池（Hikari 默认 10），
+ * 排在后面的请求等到 30s 超时——2026-12-03 刷新页面时出现"设施点图层加载失败:
+ * AxiosError: timeout of 30000ms exceeded"，地图上一个点都没有，就是这个原因。
+ * 6 路并发实测 5 批、10~15s 拉完，且不会压垮后端。
+ */
+const API_CONCURRENCY = 6
+/** 单页重试次数（网络抖动时补一次就能救回来，不值得整层失败） */
+const API_PAGE_RETRY = 2
 
 /**
  * 经 zondy 要素服务拉取（原始路径）。SDK 可能既不成功也不失败，因此套超时。
@@ -65,20 +76,59 @@ function fetchViaZondy() {
 }
 
 /**
- * 经后端 API-02 分页拉全量（契约上限 200/页，并行取剩余页）。
+ * 单页拉取（失败退避重试）。
+ * @param {number} page 页码
+ * @returns {Promise<Array<object>>} 该页设施
+ */
+async function fetchPageWithRetry(page) {
+  let lastErr = null
+  for (let attempt = 0; attempt <= API_PAGE_RETRY; attempt += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await fetchFacilities({ page, size: API_PAGE_SIZE })
+      return res.list || []
+    } catch (err) {
+      lastErr = err
+      if (attempt < API_PAGE_RETRY) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)))
+      }
+    }
+  }
+  throw lastErr
+}
+
+/**
+ * 经后端 API-02 分页拉全量（契约上限 200/页）。
+ *
+ * 分批并发而不是一次性全发：一次 28 个请求会打满后端连接池，尾部请求等到 30s 超时，
+ * 整层设施数据就没了。单页失败也只丢 200 条并告警，不让整层失败。
+ *
  * @returns {Promise<Array<object>>}
  */
 async function fetchViaApi() {
   const first = await fetchFacilities({ page: 1, size: API_PAGE_SIZE })
   const total = Number(first.total) || 0
-  const firstList = first.list || []
+  const out = [...(first.list || [])]
   const pages = Math.max(1, Math.ceil(total / API_PAGE_SIZE))
-  if (pages === 1) return firstList
+  if (pages === 1) {
+    return out
+  }
+
   const restPages = Array.from({ length: pages - 1 }, (_, i) => i + 2)
-  const rest = await Promise.all(
-    restPages.map((page) => fetchFacilities({ page, size: API_PAGE_SIZE })),
-  )
-  return firstList.concat(...rest.map((r) => r.list || []))
+  for (let i = 0; i < restPages.length; i += API_CONCURRENCY) {
+    const batch = restPages.slice(i, i + API_CONCURRENCY)
+    // eslint-disable-next-line no-await-in-loop
+    const settled = await Promise.allSettled(batch.map((page) => fetchPageWithRetry(page)))
+    settled.forEach((result, index) => {
+      if (result.status === 'fulfilled') {
+        out.push(...result.value)
+      } else {
+        console.warn(`设施分页第 ${batch[index]} 页加载失败，本次结果可能不完整`, result.reason)
+      }
+    })
+  }
+  return out
 }
 
 /**

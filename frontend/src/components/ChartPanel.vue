@@ -38,20 +38,46 @@ function handleResize() {
   }
 }
 
+/**
+ * 只监听 window resize 不够：侧栏宽度变化（面板折叠、窗口分栏、浏览器缩放）
+ * 不会触发 window.resize，ECharts 画布会停留在初始化时的宽度，
+ * 表现为图右侧被切掉、坐标轴刻度被裁（2026-12-03 截图问题的直接原因之一）。
+ */
+let resizeObserver = null
+
 onMounted(() => {
   render()
   window.addEventListener('resize', handleResize)
+  if (typeof ResizeObserver !== 'undefined' && container.value) {
+    resizeObserver = new ResizeObserver(() => {
+      // 容器宽度未变时 ECharts 自己会跳过，不必额外去抖
+      handleResize()
+    })
+    resizeObserver.observe(container.value)
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
   if (chart) {
     chart.dispose()
     chart = null
   }
 })
 
-watch(() => props.option, render, { deep: true })
+// 初次挂载时侧栏可能还在布局中（宽度为 0），下一帧再对齐一次尺寸
+watch(
+  () => props.option,
+  () => {
+    render()
+    handleResize()
+  },
+  { deep: true },
+)
 </script>
 
 <template>

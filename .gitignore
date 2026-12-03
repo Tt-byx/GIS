@@ -84,3 +84,11 @@ project/
 # IGServer 打开 .mut 时生成的 SQLite WAL
 data/tiles/*.mut-shm
 data/tiles/*.mut-wal
+
+# ==== 运行期产物 / 临时备份（不入库）====
+# 采集工具的边界缓存（cache/district_bounds.json）
+/cache/
+# 后端从 backend/ 目录启动时留下的矩阵副本（正式文件在 data/od/）
+backend/data/
+# 路网图补丁前的备份
+*.graphml.bak

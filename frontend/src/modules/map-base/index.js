@@ -4,7 +4,7 @@
  * measure / clearMeasure / toggleFullscreen / screenshot。
  */
 export { toggleLayer, changeOpacity, reorderLayers, applyLayerState } from './layerControl'
-export { setBasemap } from './basemap'
+export { setBasemap, toggleBasemap, addBasemap, removeBasemap, initBasemaps } from './basemap'
 export { initMap, ensureMap, popHistory } from './mapInit'
 export { zoomIn, zoomOut, resetView, prevView } from './zoom'
 export { measure, clearMeasure } from './measure'

@@ -24,8 +24,12 @@ export const CHART_HEIGHT_PX = 220
 /** 点击扇区后非选中类别的透明度上限（AC-M3-05-1：≤ 0.3） */
 export const DIMMED_OPACITY = 0.3
 
-/** 三区代码（02 §5 DICT_DISTRICT 种子顺序） */
-export const DISTRICT_CODES = ['420111', '420106', '420105']
+/**
+ * 三区代码（02 §5 DICT_DISTRICT 种子顺序）。
+ * 2026-12-03 修正：原值首项写成 420111（洪山区，不在研究区），接口返回里没有该区，
+ * 导致柱图第三根柱子恒为 0、只剩两根可见，且分类轴上多出一个 "420111" 标签。
+ */
+export const DISTRICT_CODES = ['420105', '420106', '420107']
 
 /** @type {object | null} 已加载的图表数据缓存（本次会话仅请求一次） */
 let chartDataCache = null
@@ -58,12 +62,16 @@ export async function loadChartData(options = {}) {
   }
 
   const stats = await fetchDistrictStats({ level: 'district', categoryL1: 'ALL', metric: 'count' })
-  const nameByCode = new Map(stats.list.map((row) => [row.unitCode, row.unitName]))
-  const bar = DISTRICT_CODES.map((code) => ({
-    code,
-    name: nameByCode.get(code) || code,
-    value: stats.list.find((row) => row.unitCode === code)?.facCount ?? 0,
-  }))
+  // 以接口返回为准（服务端只返回研究区内的区），避免区代码写死后与字典漂移；
+  // 接口异常返回空表时回落常量，保证柱图仍有三个占位类别
+  const rows = (stats.list || []).filter((row) => row && row.unitCode)
+  const bar = rows.length
+    ? rows.map((row) => ({
+        code: row.unitCode,
+        name: row.unitName || row.unitCode,
+        value: row.facCount ?? 0,
+      }))
+    : DISTRICT_CODES.map((code) => ({ code, name: code, value: 0 }))
   step += 1
   onProgress(step, totalSteps)
 
@@ -78,23 +86,58 @@ export function resetChartDataCache() {
 
 /**
  * 构建 ECharts 饼图 option（配色与 symbols.js 一致，AC-M3-05-2）。
+ *
+ * 版面约束：容器固定 220px 高、侧栏内实际可用宽约 262px。
+ * 因此**不再使用外置标签**（"医疗卫生设施" 6 字 + 引导线约 90px，左右各只有 60px，
+ * 一定会被画布边缘裁掉，2026-12-03 就是这么被截图抓到"图上文字缺一截"）。
+ * 改成：底部图例给名称与配色、扇区内只标百分比、完整数值走 tooltip。
+ *
  * @param {Array<{code: string, name: string, value: number, color: string}>} pie
  * @returns {object} ECharts option
  */
 export function buildPieOption(pie) {
+  const total = pie.reduce((sum, item) => sum + (Number(item.value) || 0), 0)
   return {
-    title: { text: '五类设施占比', left: 'center', textStyle: { fontSize: 14 } },
     height: CHART_HEIGHT_PX,
+    tooltip: {
+      trigger: 'item',
+      formatter: '{b}<br/>{c} 个（{d}%）',
+      confine: true,
+    },
+    legend: {
+      bottom: 0,
+      left: 'center',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 8,
+      textStyle: { fontSize: 11, color: '#374151' },
+      // 名称过长时图例自动换行，宽度严格跟随容器，不再溢出
+      width: '96%',
+    },
     series: [
       {
         type: 'pie',
-        radius: '62%',
+        center: ['50%', '45%'],
+        radius: '52%',
+        // 五类数量差异大（45% vs 4%），小扇区标百分比会互相压字，交给 ECharts 自动隐藏重叠
+        label: {
+          show: true,
+          position: 'inside',
+          formatter: '{d}%',
+          fontSize: 11,
+          color: '#ffffff',
+        },
+        labelLayout: { hideOverlap: true },
+        labelLine: { show: false },
         itemStyle: { borderWidth: 1, borderColor: '#fff' },
+        emphasis: { scale: true, scaleSize: 4 },
         data: pie.map((item) => ({
           name: item.name,
           value: item.value,
           itemStyle: { color: item.color },
           code: item.code,
+          // 供 tooltip 之外的调用方核对总量
+          share: total > 0 ? Number(((item.value / total) * 100).toFixed(1)) : 0,
         })),
       },
     ],
@@ -103,19 +146,35 @@ export function buildPieOption(pie) {
 
 /**
  * 构建 ECharts 柱状图 option（三区设施总数）。
+ *
+ * 版面约束同上：`containLabel: true` 必须开，否则 y 轴刻度（"2476" 这种四位数）
+ * 会被默认 10% 的 grid.left 切掉左边一两位——截图里那串 ",00" 就是这个原因。
+ *
  * @param {Array<{code: string, name: string, value: number}>} bar
  * @returns {object} ECharts option
  */
 export function buildBarOption(bar) {
   return {
-    title: { text: '三区设施总数', left: 'center', textStyle: { fontSize: 14 } },
     height: CHART_HEIGHT_PX,
-    tooltip: {},
-    xAxis: { type: 'category', data: bar.map((item) => item.name) },
-    yAxis: { type: 'value' },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true },
+    grid: { left: 6, right: 12, top: 18, bottom: 4, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: bar.map((item) => item.name),
+      axisTick: { show: false },
+      axisLabel: { fontSize: 11, interval: 0, color: '#374151' },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { fontSize: 11, color: '#6b7280' },
+      splitLine: { lineStyle: { type: 'dashed', color: '#e5e7eb' } },
+    },
     series: [
       {
         type: 'bar',
+        barMaxWidth: 34,
+        itemStyle: { borderRadius: [3, 3, 0, 0] },
+        label: { show: true, position: 'top', fontSize: 11, color: '#374151' },
         data: bar.map((item) => ({ value: item.value, code: item.code })),
       },
     ],

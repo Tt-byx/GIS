@@ -293,9 +293,10 @@ export async function queryByClick(options) {
  * 属性查询结果高亮（FR-M2-01）：在地图上用橙色圆环标出本条查询命中的设施。
  * 与框选/周边共用 query-highlight 图层，重复调用先清旧层（幂等）。
  * @param {Array<{lon: number, lat: number, name?: string}>} list 当前页查询结果
+ * @param {(item: object) => void} [onSelect] 传入后圆环可点击，点击回调该设施（用于"点一个设施看它的服务区"）
  * @returns {{count: number, bounds: object | null}} 高亮点数与外包框（供缩放用）
  */
-export function highlightFacilities(list) {
+export function highlightFacilities(list, onSelect) {
   const map = getMap()
   if (!map) {
     return { count: 0, bounds: null }
@@ -324,8 +325,19 @@ export function highlightFacilities(list) {
       }),
       L.circleMarker(latlng, {
         radius: 12, color: '#FF3B30', weight: 4, opacity: 1,
-        fillColor: '#FF3B30', fillOpacity: 0.55, interactive: false,
-      }).bindTooltip(item.name || '', { direction: 'top', offset: [0, -10] }),
+        fillColor: '#FF3B30', fillOpacity: 0.55, interactive: Boolean(onSelect),
+      })
+        .bindTooltip(item.name || '', { direction: 'top', offset: [0, -10] })
+        .on('click', (event) => {
+          if (!onSelect) {
+            return
+          }
+          // 不让点击冒泡到地图，否则会同时触发"点选查询"
+          if (event && event.originalEvent) {
+            L.DomEvent.stopPropagation(event.originalEvent)
+          }
+          onSelect(item)
+        }),
     )
   }
   const layer = L.featureGroup(marks)

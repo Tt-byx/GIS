@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElLoading } from 'element-plus'
 import {
   ensureMap,
   zoomIn,
@@ -14,6 +14,7 @@ import {
   toggleLayer,
   changeOpacity,
   applyLayerState,
+  toggleBasemap,
 } from '@/modules/map-base'
 import { getMap } from '@/core/mapInstance'
 import LayerTree from '@/components/LayerTree.vue'
@@ -22,6 +23,7 @@ import PanelShell from '@/components/PanelShell.vue'
 import ChartPanel from '@/components/ChartPanel.vue'
 import { searchByAttr, flyToFeature, suggest, queryByClick, queryByGeometry, searchNearby, clearGeometry, highlightFacilities, EMPTY_RESULT_TEXT, EMPTY_NEARBY_TEXT } from '@/modules/query'
 import { loadFacilityLayers, getCachedFacilities } from '@/modules/query'
+import { loadResidentialLayer } from '@/modules/query/residentialData'
 import { assemblePanelRows } from '@/modules/query/detailPanel'
 import { useFilterStore } from '@/stores/filterStore'
 import { useMapStore } from '@/stores/mapStore'
@@ -102,6 +104,8 @@ const serviceAreaMode = ref('WALK')
 const serviceAreaThreshold = ref(15)
 const accessThreshold = ref(15)
 const accessDecay = ref('GAUSSIAN')
+/** 可达性分析范围：空 = 三区全域；选具体区 = 该区（后端按 districtCode 同时筛设施与居住点） */
+const analysisDistrict = ref('')
 const analysisMessage = ref('')
 // 分析对象（FR-M4-01 要 categoryL1、FR-M4-02/04 要 categoryL2，三者都是必填入参）：
 // 与「检索」面板条件解耦，谁都不选时不允许执行，禁止拿默认点凑数
@@ -112,10 +116,20 @@ const analysisFacilities = ref([])
 // 分析起点：用户在地图上点选的位置（家 / 公司），缓冲区与结论都围绕它
 const originPoint = ref(null)
 const isPickingOrigin = ref(false)
+// 分析范围（服务区用）：地图上框出的矩形，只对该范围内的设施做服务区
+const analysisBbox = ref(null) // { w, s, e, n }
+const isPickingRange = ref(false)
+const rangeClicks = ref([])
+/** @type {object | null} 范围矩形图层（Leaflet，非响应式） */
+let rangeLayer = null
 // 最近设施清单（缓冲区分析后展示）
 const analysisDetailList = ref([])
 /** @type {object | null} 起点标记（Leaflet 图层，非响应式） */
 let originMarker = null
+/** 是否已生成过服务区（决定点击设施是否单独算圈） */
+const hasServiceArea = ref(false)
+/** @type {object | null} 单个设施的服务区（红色高亮，非响应式） */
+let focusAreaLayer = null
 
 // 统计报表状态
 const statRows = ref([])
@@ -153,6 +167,131 @@ const analysisPoints = computed(() => {
   )
 })
 
+// 落在"分析范围"内的设施点（未框选时就是全部）
+const analysisPointsInRange = computed(() => {
+  const points = analysisPoints.value
+  const box = analysisBbox.value
+  if (!box) {
+    return points
+  }
+  return points.filter(
+    (item) => item.lon >= box.w && item.lon <= box.e && item.lat >= box.s && item.lat <= box.n,
+  )
+})
+
+// 框内设施的类别汇总：框完就直接告诉用户"这块区域里有哪些设施、各多少个"，点一下即选为分析对象
+const rangeFacilityGroups = computed(() => {
+  const box = analysisBbox.value
+  if (!box) {
+    return []
+  }
+  const groups = new Map()
+  for (const item of analysisFacilities.value) {
+    if (!(item.lon >= box.w && item.lon <= box.e && item.lat >= box.s && item.lat <= box.n)) {
+      continue
+    }
+    const key = item.categoryL2 || item.categoryL1
+    const record = groups.get(key) || { code: key, l1: item.categoryL1, l2: item.categoryL2, count: 0 }
+    record.count += 1
+    groups.set(key, record)
+  }
+  const l1Names = {}
+  const l2Names = {}
+  for (const cat of dict.value.categories) {
+    l1Names[cat.l1] = cat.l1Name
+    for (const child of cat.children || []) {
+      l2Names[child.l2] = child.l2Name
+    }
+  }
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      name: l2Names[group.l2] || l1Names[group.l1] || group.code,
+      l1Name: l1Names[group.l1] || group.l1,
+    }))
+    .sort((a, b) => b.count - a.count)
+})
+
+/** 点选框内某类设施：设为分析对象，并把这些点在地图上标出来 */
+function pickRangeCategory(group) {
+  analysisCategory.value = group.l1
+  analysisCategoryL2.value = group.l2 || ''
+  highlightFacilities(analysisPointsInRange.value, handlePickFacilityForArea)
+}
+
+/**
+ * 找出点击位置附近的高亮设施（屏幕距离 14px 内，随缩放自适应）。
+ * @param {number} lon
+ * @param {number} lat
+ * @returns {object | null}
+ */
+function findFacilityAt(lon, lat) {
+  const map = getMap()
+  if (!map) {
+    return null
+  }
+  const target = map.latLngToContainerPoint([lat, lon])
+  let best = null
+  let bestDistance = 14
+  for (const item of analysisPointsInRange.value) {
+    if (!Number.isFinite(item.lon) || !Number.isFinite(item.lat)) {
+      continue
+    }
+    const point = map.latLngToContainerPoint([item.lat, item.lon])
+    const distance = target.distanceTo(point)
+    if (distance < bestDistance) {
+      bestDistance = distance
+      best = item
+    }
+  }
+  return best
+}
+
+/**
+ * 点击地图上某个高亮设施：
+ * 已生成服务区时，单独算这一个设施的服务区并用红色画在最上层（其它面不变），
+ * 这样"同类设施一堆同色面"里能看清具体某个设施覆盖到哪。
+ */
+async function handlePickFacilityForArea(item) {
+  flyToFeature(item)
+  if (!hasServiceArea.value || !item || !Number.isFinite(item.lon) || !Number.isFinite(item.lat)) {
+    return
+  }
+  const pad = 0.0006 // ≈66 m，只框住这一个设施
+  const bbox = `${item.lon - pad},${item.lat - pad},${item.lon + pad},${item.lat + pad}`
+  analysisMessage.value = `正在单独计算「${item.name}」的 ${serviceAreaThreshold.value} 分钟范围...`
+  try {
+    const res = await runServiceArea({
+      categoryL2: analysisCategoryL2.value,
+      travelMode: serviceAreaMode.value,
+      thresholds: [Number(serviceAreaThreshold.value)],
+      bbox,
+    })
+    const area = res.areas && res.areas[0]
+    const map = getMap()
+    const Leaflet = globalThis.L
+    if (!map || !Leaflet || !area || !area.feature) {
+      analysisMessage.value = `「${item.name}」周边没有可用路网，无法单独成圈`
+      return
+    }
+    if (focusAreaLayer) {
+      map.removeLayer(focusAreaLayer)
+      focusAreaLayer = null
+    }
+    focusAreaLayer = Leaflet.geoJSON(area.feature, {
+      style: { color: '#DC2626', weight: 2.5, fillColor: '#DC2626', fillOpacity: 0.3 },
+      interactive: false,
+    }).addTo(map)
+    if (typeof focusAreaLayer.bringToFront === 'function') {
+      focusAreaLayer.bringToFront()
+    }
+    const covered = res.summary.totalCommunity - res.summary.uncoveredCount
+    analysisMessage.value = `「${item.name}」${serviceAreaThreshold.value} 分钟覆盖 ${covered} / ${res.summary.totalCommunity} 个小区（红色范围），其它设施的范围保持不变`
+  } catch (e) {
+    analysisMessage.value = `单独计算失败: ${e.message}`
+  }
+}
+
 // 分析对象说明文案（让用户点按钮前就知道"分析的是谁、多少个点"）
 const analysisTargetText = computed(() => {
   if (!analysisCategory.value) {
@@ -161,7 +300,9 @@ const analysisTargetText = computed(() => {
   const l1 = dict.value.categories.find((item) => item.l1 === analysisCategory.value)
   const l2 = analysisL2Options.value.find((item) => item.l2 === analysisCategoryL2.value)
   const name = l2 ? `${l1 ? l1.l1Name : analysisCategory.value} / ${l2.l2Name}` : l1 ? l1.l1Name : analysisCategory.value
-  return `${name}，共 ${analysisPoints.value.length} 个设施点`
+  const inRange = analysisPointsInRange.value.length
+  const scope = analysisBbox.value ? `，范围内 ${inRange} 个` : ''
+  return `${name}，共 ${analysisPoints.value.length} 个设施点${scope}`
 })
 
 // 缓冲区要有类别、有设施点，还要有起点（以"我的位置"为圆心）
@@ -169,12 +310,79 @@ const canRunBuffer = computed(
   () => analysisCategory.value !== '' && analysisPoints.value.length > 0 && originPoint.value !== null,
 )
 const canRunCategoryAnalysis = computed(
-  () => analysisCategoryL2.value !== '' && analysisPoints.value.length > 0,
+  () => analysisCategoryL2.value !== '' && analysisPointsInRange.value.length > 0,
 )
+
+// 选范围：两次地图点击定矩形，服务区只对该范围内的设施做
+function startPickRange() {
+  queryMode.value = null
+  isPickingOrigin.value = false
+  isPickingRange.value = true
+  rangeClicks.value = []
+  analysisBbox.value = null
+  const map = getMap()
+  if (rangeLayer && map) {
+    map.removeLayer(rangeLayer)
+    rangeLayer = null
+  }
+  ElMessage.info('请在地图上依次点击矩形的两个对角')
+}
+
+/** 把当前范围画到地图上（虚线浅蓝矩形，不参与点击） */
+function drawAnalysisRange() {
+  const map = getMap()
+  const Leaflet = globalThis.L
+  if (!map || !Leaflet) {
+    return
+  }
+  if (rangeLayer) {
+    map.removeLayer(rangeLayer)
+    rangeLayer = null
+  }
+  const box = analysisBbox.value
+  if (!box) {
+    return
+  }
+  rangeLayer = Leaflet.rectangle(
+    [[box.s, box.w], [box.n, box.e]],
+    {
+      color: '#0ea5e9',
+      weight: 2,
+      dashArray: '6 4',
+      fillColor: '#0ea5e9',
+      fillOpacity: 0.06,
+      interactive: false,
+    },
+  ).addTo(map)
+}
+
+function clearRange() {
+  const map = getMap()
+  if (rangeLayer && map) {
+    map.removeLayer(rangeLayer)
+  }
+  rangeLayer = null
+  if (focusAreaLayer && map) {
+    map.removeLayer(focusAreaLayer)
+  }
+  focusAreaLayer = null
+  analysisBbox.value = null
+  rangeClicks.value = []
+  // 范围没了，之前为预览高亮的设施恢复原样
+  highlightFacilities([])
+}
+
+// 分析对象/范围变化时同步框内高亮，并保持红环可点击
+watch([analysisCategory, analysisCategoryL2, analysisBbox], () => {
+  if (analysisBbox.value && analysisPointsInRange.value.length > 0) {
+    highlightFacilities(analysisPointsInRange.value, handlePickFacilityForArea)
+  }
+})
 
 // 选点：进入拾取模式，下一次地图点击即为起点
 function startPickOrigin() {
   queryMode.value = null // 与框选/周边互斥，避免一次点击触发两套逻辑
+  isPickingRange.value = false
   isPickingOrigin.value = true
   ElMessage.info('请在地图上点击你要分析的位置（家 / 公司）')
 }
@@ -300,6 +508,9 @@ onMounted(async () => {
     ElMessage.error('设施图层加载失败，请检查地图服务')
   }
 
+  // 居住点图层（可达性分数的统计单元）：默认收起，图层树勾选即显示
+  await loadResidentialLayer()
+
 })
 
 // 第一次进「分析」时，若检索面板已经选过类别，就顺手继承过来，省得再选一遍
@@ -319,6 +530,17 @@ function openDetailPanel(feature) {
 
 // 图层控制处理
 function handleLayerToggle({ layerId, visible }) {
+  const layer = mapStore.getLayerById(layerId)
+  // 底图组走多底图叠加通道：可以同时开影像 + 本地切片，不同于普通图层的 toggleLayer
+  if (layer && layer.group === 'basemap') {
+    mapStore.setLayerVisible(layerId, visible)
+    // store 会拒绝关闭最后一层底图，以它的结果为准，避免"勾掉了但地图还在"
+    if (mapStore.getLayerById(layerId).visible !== visible) {
+      return
+    }
+    toggleBasemap(layer.basemapId, visible)
+    return
+  }
   toggleLayer(layerId, visible)
 }
 
@@ -513,12 +735,58 @@ function handleSelectFeature(item) {
 async function handleMapClick(event) {
   const lon = event.latlng.lng
   const lat = event.latlng.lat
+  // 拾取分析范围优先：两次点击定矩形，不触发查询
+  if (isPickingRange.value) {
+    rangeClicks.value.push([lon, lat])
+    if (rangeClicks.value.length < 2) {
+      ElMessage.info('已记录第一个角点，请点击对角')
+      return
+    }
+    const [[lonA, latA], [lonB, latB]] = rangeClicks.value
+    const box = {
+      w: Math.min(lonA, lonB),
+      e: Math.max(lonA, lonB),
+      s: Math.min(latA, latB),
+      n: Math.max(latA, latB),
+    }
+    analysisBbox.value = box
+    isPickingRange.value = false
+    rangeClicks.value = []
+    drawAnalysisRange()
+    // 还没选分析对象时，自动选中框内数量最多的那一类，框选与设施立刻对上
+    if (!analysisCategory.value) {
+      const first = rangeFacilityGroups.value[0]
+      if (first) {
+        pickRangeCategory(first)
+        ElMessage.success(`已设定分析范围，并选中框内最多的「${first.name}」（${first.count} 个）`)
+        return
+      }
+    }
+    ElMessage.success('已设定分析范围')
+    return
+  }
   // 拾取分析起点优先：这次点击只用来定"我的位置"，不触发任何查询
-  if (isPickingOrigin.value) {
-    isPickingOrigin.value = false
+  if (isPickingOrigin.value) {    isPickingOrigin.value = false
     setOrigin({ lon, lat })
     ElMessage.success('已设为分析起点')
     return
+  }
+  // 分析页已生成服务区时，点到某个高亮设施 = 单独看它的覆盖范围
+  // （设施点是 divIcon，层级压在红环之上，红环自身的 click 会被挡住，这里兜底）
+  if (!queryMode.value && hasServiceArea.value && analysisBbox.value) {
+    const picked = findFacilityAt(lon, lat)
+    if (picked) {
+      handlePickFacilityForArea(picked)
+      return
+    }
+  }
+  // 有框选但还没生成服务区：点设施给个明确指引，别让人以为按钮失灵
+  if (!queryMode.value && analysisBbox.value && !hasServiceArea.value) {
+    const picked = findFacilityAt(lon, lat)
+    if (picked) {
+      ElMessage.info('请先点「生成网络服务区」，再点设施查看它单独的覆盖范围')
+      return
+    }
   }
   try {
     if (queryMode.value === 'rect') {
@@ -586,7 +854,7 @@ function handleClearQueryGeometry() {
 }
 
 // 专题模式切换（FR-M3-01/02/03/04）
-function handleThemeChange(mode) {
+async function handleThemeChange(mode) {
   themeMode.value = mode
   try {
     if (mode === 'category') {
@@ -594,14 +862,27 @@ function handleThemeChange(mode) {
       clearCluster()
       clearClassBreaks()
       eventBus.emit(EVENTS.THEME_CHANGE, { mode: 'category', params: {} })
+      // 分类符号本身就是设施点的基础渲染，切换时视觉变化可能很小，
+      // 给一条明确回执，避免"点了没反应"的错觉
+      ElMessage.info('已切回分类符号：设施点按五类颜色与形状显示')
     } else if (mode === 'classBreaks') {
       clearHeatmap()
       clearCluster()
-      const facilities = getCachedFacilities() || []
-      // 分级设色由模块拉取 API-04 与边界要素；区间文本经 THEME_CHANGE 写入图例
-      applyClassBreaks({ level: classLevel.value, metric: classMetric.value })
-      if (facilities.length === 0) {
-        console.warn('设施点未加载，分级设色的统计面已渲染但点层数据缺失')
+      // 边界要素冷查询在 IGServer 上要 7s 左右，没有 loading 会被当成"点了没反应"
+      const loading = ElLoading.service({
+        lock: true,
+        text: '正在生成分级设色…',
+        background: 'rgba(255, 255, 255, 0.6)',
+      })
+      try {
+        // 分级设色由模块拉取 API-04 与边界要素；区间文本经 THEME_CHANGE 写入图例。
+        // 必须 await：异步失败（边界服务异常等）否则会变成 unhandled rejection，
+        // 界面既不报错也不变色，用户只会看到"点了没反应"。
+        const result = await applyClassBreaks({ level: classLevel.value, metric: classMetric.value })
+        const unitText = classLevel.value === 'street' ? '街道' : '区'
+        ElMessage.success(`分级设色已生成：${result.breaks.length - 1} 级，覆盖${unitText}边界`)
+      } finally {
+        loading.close()
       }
     } else if (mode === 'heatmap') {
       clearCluster()
@@ -712,17 +993,32 @@ function handleRunBuffer() {
 // 服务区分析运行
 async function handleRunServiceArea() {
   if (!canRunCategoryAnalysis.value) {
-    analysisMessage.value = '网络服务区需要指定设施中类，请先在「分析对象」选择中类'
+    analysisMessage.value = analysisBbox.value
+      ? '所选范围内的该类设施为 0 个，请换一类设施或扩大范围'
+      : '网络服务区需要指定设施中类，请先在「分析对象」选择中类'
     return
   }
-  analysisMessage.value = '正在请求网络服务区...'
+  const scopeText = analysisBbox.value ? `（范围内 ${analysisPointsInRange.value.length} 个设施为中心）` : ''
+  analysisMessage.value = `正在请求网络服务区${scopeText}...`
   try {
     const res = await runServiceArea({
       categoryL2: analysisCategoryL2.value,
       travelMode: serviceAreaMode.value,
       thresholds: [Number(serviceAreaThreshold.value)],
+      ...(analysisBbox.value
+        ? {
+            bbox: `${analysisBbox.value.w},${analysisBbox.value.s},${analysisBbox.value.e},${analysisBbox.value.n}`,
+          }
+        : {}),
     })
     const layer = renderServiceAreaLayer(res)
+    hasServiceArea.value = true
+    // 新总览生成后，之前单独选中的红圈作废
+    const map = getMap()
+    if (focusAreaLayer && map) {
+      map.removeLayer(focusAreaLayer)
+      focusAreaLayer = null
+    }
     addAnalysisResult({
       id: `sa-${Date.now()}`,
       type: 'serviceArea',
@@ -745,7 +1041,14 @@ async function handleRunServiceArea() {
     }
     analysisMessage.value = `服务区生成成功：总小区 ${res.summary.totalCommunity}，未覆盖 ${res.summary.uncoveredCount}${originText}`
   } catch (e) {
-    analysisMessage.value = `服务区请求失败: ${e.message}`
+    // 2002 常见原因是框内设施吸附不到路网（步行网覆盖不足），直接给可操作的提示
+    const hint =
+      e && e.code === 2002
+        ? '（该范围内的设施未能吸附到路网，建议扩大范围或改用「车行」）'
+        : e && e.code === 2001
+          ? '（范围内没有该类设施，请换一类或扩大范围）'
+          : ''
+    analysisMessage.value = `服务区请求失败: ${e.message}${hint}`
   }
 }
 
@@ -757,20 +1060,33 @@ async function handleRunAccessibility() {
   }
   analysisMessage.value = '正在执行 2SFCA 可达性分析...'
   try {
+    const districtCode = analysisDistrict.value || undefined
+    // 框选范围优先：有框就交给后端裁，避免「选了范围却算全城」
+    const bbox = analysisBbox.value
+      ? [analysisBbox.value.w, analysisBbox.value.s, analysisBbox.value.e, analysisBbox.value.n].join(',')
+      : undefined
     const res = await runAccessibility({
       categoryL2: analysisCategoryL2.value,
       thresholdMinutes: Number(accessThreshold.value),
       decay: accessDecay.value,
+      districtCode,
+      bbox,
     })
     if (!res.success) {
-      analysisMessage.value = res.message
+      analysisMessage.value = bbox
+        ? `${res.message}（框选范围内可能没有该中类设施或居住点，换个中类或扩大范围再试）`
+        : res.message
       return
     }
     const layer = renderAccessibilityLayer(res)
+    const districtName = districtCode
+      ? (dict.value.districts.find((d) => d.code === districtCode) || {}).name || districtCode
+      : '三区全域'
+    const scopeName = bbox ? `${districtName}·框选范围` : districtName
     addAnalysisResult({
       id: `access-${Date.now()}`,
       type: 'accessibility',
-      name: `可达性 (${accessThreshold.value}min)`,
+      name: `可达性 ${scopeName} (${accessThreshold.value}min)`,
       layer,
       geojson: res.featureCollection,
       stats: res.stats,
@@ -783,7 +1099,7 @@ async function handleRunAccessibility() {
         originText = `；起点附近 ${near.distanceM} 米的居住点（${near.unitName || near.unitCode}）为 ${near.level} 级，得分 ${near.score}`
       }
     }
-    analysisMessage.value = `可达性计算完成：最高分 ${res.stats.max}，平均分 ${res.stats.mean}${originText}`
+    analysisMessage.value = `可达性计算完成（${scopeName}，${res.results.length} 个居住点）：最高分 ${res.stats.max}，平均分 ${res.stats.mean}${originText}`
   } catch (e) {
     analysisMessage.value = `可达性计算失败: ${e.message}`
   }
@@ -792,8 +1108,14 @@ async function handleRunAccessibility() {
 // 一键清除分析结果
 function handleClearAnalysis() {
   clearAllAnalysisResults()
-  // 恢复被缓冲区分析压暗的设施层，并清掉起点清单
+  // 恢复被缓冲区分析压暗的设施层，并清掉起点清单与单设施红圈
   highlightFacilities([])
+  const map = getMap()
+  if (focusAreaLayer && map) {
+    map.removeLayer(focusAreaLayer)
+  }
+  focusAreaLayer = null
+  hasServiceArea.value = false
   analysisDetailList.value = []
   analysisMessage.value = '已清除全部分析图层'
 }
@@ -1067,7 +1389,7 @@ async function handleExportReport(format) {
                 type="button"
                 class="btn"
                 :class="{ 'btn-primary': queryMode === 'rect' }"
-                @click="queryMode = 'rect'; rectClicks = []; isPickingOrigin = false; ElMessage.info('框选模式：依次点击矩形两个对角')"
+                @click="queryMode = 'rect'; rectClicks = []; isPickingOrigin = false; isPickingRange = false; ElMessage.info('框选模式：依次点击矩形两个对角')"
               >
                 框选查询
               </button>
@@ -1075,7 +1397,7 @@ async function handleExportReport(format) {
                 type="button"
                 class="btn"
                 :class="{ 'btn-primary': queryMode === 'nearby' }"
-                @click="queryMode = 'nearby'; isPickingOrigin = false; ElMessage.info('周边模式：点击地图取中心')"
+                @click="queryMode = 'nearby'; isPickingOrigin = false; isPickingRange = false; ElMessage.info('周边模式：点击地图取中心')"
               >
                 查附近
               </button>
@@ -1157,6 +1479,42 @@ async function handleExportReport(format) {
               <div class="analysis-target-hint">缓冲区统计起点周边的该类设施；服务区与可达性需要再选定中类</div>
             </section>
 
+            <!-- 分析范围：服务区只对框内设施做、可达性只算框内居住点，避免拿全域结果当局部结论 -->
+            <section class="analysis-section">
+              <h4>分析范围（服务区 / 可达性用）</h4>
+              <div class="form-row origin-actions">
+                <button type="button" class="btn" :class="{ 'btn-primary': isPickingRange }" @click="startPickRange">
+                  {{ isPickingRange ? '请在地图上点两个对角…' : analysisBbox ? '重新框选' : '在地图上框选' }}
+                </button>
+                <button v-if="analysisBbox" type="button" class="btn" @click="clearRange">清除</button>
+              </div>
+              <div v-if="analysisBbox" class="analysis-target-text">
+                范围：{{ analysisBbox.w.toFixed(4) }}, {{ analysisBbox.s.toFixed(4) }} ~
+                {{ analysisBbox.e.toFixed(4) }}, {{ analysisBbox.n.toFixed(4) }}
+              </div>
+              <div v-else class="analysis-target-hint">
+                不框选 = 整个研究区；框选后服务区只以框内设施为中心、可达性只统计框内居住点
+              </div>
+
+              <!-- 框内有哪些设施：点一下即设为分析对象，省得再去下拉里翻 -->
+              <div v-if="rangeFacilityGroups.length" class="range-groups">
+                <div class="range-groups-title">框内设施（点击选用）</div>
+                <div class="range-chips">
+                  <button
+                    v-for="group in rangeFacilityGroups"
+                    :key="group.code"
+                    type="button"
+                    class="range-chip"
+                    :class="{ 'range-chip-active': group.l2 === analysisCategoryL2 && group.l1 === analysisCategory }"
+                    @click="pickRangeCategory(group)"
+                  >
+                    {{ group.name }}<span class="range-chip-count">{{ group.count }}</span>
+                  </button>
+                </div>
+              </div>
+              <div v-else-if="analysisBbox" class="analysis-target-hint">框内没有设施，换个位置或扩大范围</div>
+            </section>
+
             <section class="analysis-section">
               <h4>M4 缓冲区分析（以起点为圆心）</h4>
               <div class="form-row">
@@ -1204,6 +1562,19 @@ async function handleExportReport(format) {
 
             <section class="analysis-section">
               <h4>M4 2SFCA 可达性分析</h4>
+              <div class="form-row">
+                <label>分析范围:</label>
+                <select v-model="analysisDistrict" class="select-field small">
+                  <option value="">三区全域</option>
+                  <option v-for="dist in dict.districts" :key="dist.code" :value="dist.code">{{ dist.name }}</option>
+                </select>
+              </div>
+              <!-- 框选范围对可达性同样生效，这里显式回显，避免"框了但看起来没框" -->
+              <div class="analysis-target-text">
+                {{ analysisBbox
+                  ? `框选范围：${analysisBbox.w.toFixed(4)}, ${analysisBbox.s.toFixed(4)} ~ ${analysisBbox.e.toFixed(4)}, ${analysisBbox.n.toFixed(4)}（与上方行政区取交集）`
+                  : '未框选：按上方行政区计算全域居住点' }}
+              </div>
               <div class="form-row">
                 <label>阈值(分钟):</label>
                 <select v-model.number="accessThreshold" class="select-field small">
@@ -1463,6 +1834,49 @@ async function handleExportReport(format) {
   font-size: 11px;
   color: #94a3b8;
   line-height: 1.5;
+}
+/* 框内设施清单：点选即成为分析对象 */
+.range-groups {
+  margin-top: 8px;
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 8px;
+}
+.range-groups-title {
+  font-size: 11px;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+.range-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 132px;
+  overflow-y: auto;
+}
+.range-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.range-chip:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+.range-chip-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+.range-chip-count {
+  font-size: 11px;
+  opacity: 0.75;
 }
 /* 分析起点：与"分析对象"区分开，一个定位、一个定类别 */
 .analysis-origin-box {

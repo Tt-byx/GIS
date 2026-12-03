@@ -11,7 +11,7 @@ import { eventBus, EVENTS } from '@/core/eventBus'
 import { formatCoordinate, isValidLonLat } from '@/core/geoUtil'
 import { DEFAULT_CENTER, DEFAULT_ZOOM, MIN_ZOOM, MAX_ZOOM } from '@/config'
 import http from '@/api/http'
-import { setBasemap } from './basemap'
+import { initBasemaps } from './basemap'
 
 /** 视野历史栈（FR-M1-02 处理规则 3：深度上限 10） */
 const MAX_HISTORY = 10
@@ -127,8 +127,9 @@ export async function initMap(containerId = 'map') {
 
   attachControls(map)
 
-  // FR-M1-01 处理规则 4：建图后立即加载默认底图（否则地图区域为空白）
-  await setBasemap('mapgis')
+  // FR-M1-01 处理规则 4：建图后立即装载默认底图（否则地图区域为空白）
+  // 2026-12-03：改为按图层树状态装载，支持多底图叠加；默认项由 config.DEFAULT_BASEMAP_ID 决定
+  await initBasemaps()
 
   // FR-M1-02 处理规则 4：平移/缩放结束压入历史栈；同步发射 viewchange
   pushHistory({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM })

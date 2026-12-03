@@ -14,6 +14,14 @@ vi.mock('@/core/mapInstance', () => ({
   isMapReady: vi.fn(() => true),
 }))
 
+const { fetchFacilitiesMock } = vi.hoisted(() => ({
+  fetchFacilitiesMock: vi.fn(),
+}))
+
+vi.mock('@/api/facility', () => ({
+  fetchFacilities: fetchFacilitiesMock,
+}))
+
 vi.mock('@/core/serviceFactory', () => ({
   createFeatureServer: createFeatureServerMock,
   createQueryPolygon: vi.fn(),
@@ -65,6 +73,7 @@ describe('设施点数据层（R4 集成件）', () => {
     }
     getMapMock.mockReturnValue({ addLayer: vi.fn(), removeLayer: vi.fn(), hasLayer: vi.fn(() => true) })
     createFeatureServerMock.mockReset()
+    fetchFacilitiesMock.mockReset()
     for (const id of FACILITY_LAYER_IDS) {
       removeFromMap(id)
     }
@@ -77,16 +86,19 @@ describe('设施点数据层（R4 集成件）', () => {
 
   it('fetchAllFacilities 映射为契约结构且过滤无坐标点', async () => {
     createFeatureServerMock.mockReturnValue({
-      queryFeatures: vi.fn().mockResolvedValue({
-        data: {
-          featureSet: {
-            features: [
-              { attributes: { FAC_CODE: 'A', NAME: 'a', CAT_L1: 'EDU', LON: 114, LAT: 30.5 }, geometry: { type: 'Point', coordinates: [114, 30.5] } },
-              { attributes: { FAC_CODE: 'B', NAME: 'b', CAT_L1: 'EDU' }, geometry: null }, // 无坐标应被过滤
-            ],
+      // 实现用的是回调式 queryFeatures(param, onSuccess, onError)，返回 Promise 不会被消费
+      queryFeatures: vi.fn((params, onSuccess) =>
+        onSuccess({
+          data: {
+            featureSet: {
+              features: [
+                { attributes: { FAC_CODE: 'A', NAME: 'a', CAT_L1: 'EDU', LON: 114, LAT: 30.5 }, geometry: { type: 'Point', coordinates: [114, 30.5] } },
+                { attributes: { FAC_CODE: 'B', NAME: 'b', CAT_L1: 'EDU' }, geometry: null }, // 无坐标应被过滤
+              ],
+            },
           },
-        },
-      }),
+        }),
+      ),
     })
     const list = await fetchAllFacilities()
     expect(list).toHaveLength(1)
@@ -111,9 +123,11 @@ describe('设施点数据层（R4 集成件）', () => {
 
   it('loadFacilityLayers 缓存全量设施，getCachedFacilities 命中；clearFacilityLayers 清层清缓存', async () => {
     createFeatureServerMock.mockReturnValue({
-      queryFeatures: vi.fn().mockResolvedValue({
-        data: { featureSet: { features: makeServerFeatures({ EDU: 2, MED: 1, CUL: 1, WEL: 1, COM: 1 }) } },
-      }),
+      queryFeatures: vi.fn((params, onSuccess) =>
+        onSuccess({
+          data: { featureSet: { features: makeServerFeatures({ EDU: 2, MED: 1, CUL: 1, WEL: 1, COM: 1 }) } },
+        }),
+      ),
     })
     const { counts } = await loadFacilityLayers()
     expect(counts.EDU).toBe(2)
@@ -127,9 +141,11 @@ describe('设施点数据层（R4 集成件）', () => {
   })
 
   it('重复 loadFacilityLayers 幂等（先移除旧层再重建）', async () => {
-    const queryFeatures = vi.fn().mockResolvedValue({
-      data: { featureSet: { features: makeServerFeatures({ EDU: 1, MED: 1, CUL: 1, WEL: 1, COM: 1 }) } },
-    })
+    const queryFeatures = vi.fn((params, onSuccess) =>
+      onSuccess({
+        data: { featureSet: { features: makeServerFeatures({ EDU: 1, MED: 1, CUL: 1, WEL: 1, COM: 1 }) } },
+      }),
+    )
     createFeatureServerMock.mockReturnValue({ queryFeatures })
 
     const fakeMap = { removeLayer: vi.fn() }

@@ -75,8 +75,9 @@ describe('T-042 图层控制（透明度 / 显隐 / 状态回放）', () => {
   })
 
   it('底图不接受透明度（FR-M1-05 规则 3：底图不可调）', () => {
-    changeOpacity('basemap', 0.2)
-    expect(store.getLayerById('basemap').opacity).toBe(1)
+    // 2026-12-03：底图由单条 'basemap' 拆成多选叠加的 basemap-* 条目
+    changeOpacity('basemap-gaode-vec', 0.2)
+    expect(store.getLayerById('basemap-gaode-vec').opacity).toBe(1)
   })
 
   it('后登记的图层能被 applyLayerState 回放到 store 状态（D-3 装配顺序 + D-1 联动）', () => {

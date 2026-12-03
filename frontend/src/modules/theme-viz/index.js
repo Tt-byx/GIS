@@ -9,11 +9,10 @@
  * 5. 模式切换经 theme:change 事件广播（AR-18），图例（R3 的 Legend.vue）据此更新（H-03）。
  */
 import { fetchDistrictStats } from '@/api/stats'
-import { createFeatureServer } from '@/core/serviceFactory'
 import { getMap } from '@/core/mapInstance'
 import { registerLayer, removeFromMap } from '@/core/layerRegistry'
 import { eventBus, EVENTS } from '@/core/eventBus'
-import { LAYERS } from '@/config'
+import { IGS_BASE, LAYERS, MAP_DOC_NAME } from '@/config'
 import { CATEGORY_SYMBOLS, CATEGORY_ORDER, CLASS_BREAK_COLORS, shapeToHtml } from '@/config/symbols'
 import { calcClassBreaks, levelOf, CLASS_BREAK_LEVELS } from './classBreaks'
 
@@ -21,6 +20,8 @@ import { calcClassBreaks, levelOf, CLASS_BREAK_LEVELS } from './classBreaks'
 const SYMBOL_LAYER_ID = 'theme-category-symbols'
 /** 分级设色面图层登记 id */
 const CLASS_BREAK_LAYER_ID = 'theme-class-breaks'
+/** 边界要素缓存：level → GeoJSON features（避免每次切换都冷查询 IGServer） */
+const boundaryCache = new Map()
 
 /** 街道/行政区要素子图层号（LAYERS 键值形如 'wh_facility/2'） */
 const STREET_SUB_LAYER_ID = String(LAYERS.LAYER_STREET).split('/')[1] || '2'
@@ -174,19 +175,84 @@ export function clearClassBreaks() {
 
 /**
  * 拉取边界要素（街道面或行政区面）。
+ *
+ * 2026-12-03 修复：原来用 `await server.queryFeatures({...})`，但本项目引入的 MapGIS
+ * webclient 是**回调式** API（`queryFeatures(param, onSuccess, onError)`），Promise 写法
+ * 拿到的是 undefined，`res.data.featureSet` 取不到 → 返回空数组 → 分级设色一个面都画不出来
+ * （用户点了按钮"没变化"就是这个原因）。设施点图层当初也踩过同一个坑，改用回调 + 超时。
+ *
+ * 这里直接走 IGServer REST 查询（同源、经 /igs 代理），响应稳定且能一次取全量；
+ * 返回的 rings 已是经纬度（outSrs=EPSG:4490），按 GeoJSON Polygon 归一化后交给 Leaflet。
+ *
  * @param {'district'|'street'} level
  * @returns {Promise<Array<object>>} GeoJSON 要素数组
  */
 async function fetchBoundaryFeatures(level) {
-  const server = createFeatureServer()
-  const res = await server.queryFeatures({
-    layerId: level === 'street' ? STREET_SUB_LAYER_ID : DISTRICT_SUB_LAYER_ID,
-    returnGeometry: true,
+  // IGServer 冷查询要 7s+，热查询 ~70ms；切指标/来回切模式不该重复拉边界
+  if (boundaryCache.has(level)) {
+    return boundaryCache.get(level)
+  }
+  const layerId = level === 'street' ? STREET_SUB_LAYER_ID : DISTRICT_SUB_LAYER_ID
+  const params = new URLSearchParams({
+    where: '1=1',
+    f: 'json',
+    returnGeometry: 'true',
     outSrs: 'EPSG:4490',
-    resultRecordCount: MAX_RECORDS,
+    resultRecordCount: String(MAX_RECORDS),
   })
-  const featureSet = res && res.data && res.data.featureSet
-  return featureSet && Array.isArray(featureSet.features) ? featureSet.features : []
+  const url = `${IGS_BASE}/rest/services/${MAP_DOC_NAME}/MapServer/${layerId}/query?${params.toString()}`
+  const resp = await fetch(url, { headers: { Accept: 'application/json' } })
+  if (!resp.ok) {
+    throw new Error(`边界要素查询失败（HTTP ${resp.status}）`)
+  }
+  const data = await resp.json()
+  const rawFeatures = Array.isArray(data.features) ? data.features : []
+  const features = rawFeatures
+    .map((item) => ({
+      type: 'Feature',
+      // 统计单元代码从 attributes 取（boundaryUnitCode 两种都认）
+      properties: { ...(item.attributes || {}) },
+      geometry: {
+        type: 'Polygon',
+        coordinates: normalizeRings(item.geometry && item.geometry.rings),
+      },
+    }))
+    .filter((item) => item.geometry.coordinates.length > 0)
+  if (features.length === 0) {
+    throw new Error('边界要素为空，无法分级设色')
+  }
+  boundaryCache.set(level, features)
+  return features
+}
+
+/** 清空边界要素缓存（测试或图层数据变更时使用） */
+export function resetBoundaryCache() {
+  boundaryCache.clear()
+}
+
+/**
+ * IGServer 的 rings → GeoJSON Polygon 坐标。
+ * 负责三件事：转数值、剔除非法点、闭合环（Leaflet 对未闭合环的填充不可靠）。
+ * @param {Array<Array<Array<number>>>} rings
+ * @returns {Array<Array<Array<number>>>}
+ */
+function normalizeRings(rings) {
+  if (!Array.isArray(rings)) {
+    return []
+  }
+  return rings
+    .map((ring) => {
+      const points = (Array.isArray(ring) ? ring : [])
+        .map((pair) => [Number(pair && pair[0]), Number(pair && pair[1])])
+        .filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat))
+      const first = points[0]
+      const last = points[points.length - 1]
+      if (first && last && (first[0] !== last[0] || first[1] !== last[1])) {
+        points.push([first[0], first[1]])
+      }
+      return points
+    })
+    .filter((ring) => ring.length >= 4)
 }
 
 /**

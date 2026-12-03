@@ -39,9 +39,9 @@ function districtStats(categoryL1, facCount) {
     unit: '个',
     dataDate: '2026-11-05',
     list: [
-      { unitCode: '420111', unitName: '洪山区', value: facCount, popTotal: 1406000, facCount },
+      { unitCode: '420105', unitName: '汉阳区', value: facCount, popTotal: 837000, facCount },
       { unitCode: '420106', unitName: '武昌区', value: Math.round(facCount / 2), popTotal: 1097000, facCount: Math.round(facCount / 2) },
-      { unitCode: '420105', unitName: '汉阳区', value: Math.round(facCount / 3), popTotal: 837000, facCount: Math.round(facCount / 3) },
+      { unitCode: '420107', unitName: '青山区', value: Math.round(facCount / 3), popTotal: 485000, facCount: Math.round(facCount / 3) },
     ],
   }
 }
@@ -72,6 +72,11 @@ describe('FR-M3-05 统计图表联动', () => {
     // 数据结构：饼图 5 项配色与 symbols.js 一致（AC-M3-05-2 联合断言）
     expect(second.pie.map((item) => item.color)).toEqual(CATEGORY_CODES.map((code) => CATEGORY_SYMBOLS[code].color))
     expect(second.bar).toHaveLength(3)
+    // 柱图三个区必须来自接口返回（不是写死代码）：名称与区码都要对得上，
+    // 历史 bug 是常量里写了研究区外的 420111，接口没有该区 → 第三根柱子值为 0
+    expect(second.bar.map((item) => item.code)).toEqual(['420105', '420106', '420107'])
+    expect(second.bar.map((item) => item.name)).toEqual(['汉阳区', '武昌区', '青山区'])
+    expect(second.bar.every((item) => item.value > 0)).toBe(true)
   })
 
   it('AC-M3-05-1：点击扇区后该类高亮、其余透明度 ≤ 0.3；再次点击恢复', () => {

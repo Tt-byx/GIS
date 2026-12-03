@@ -3,7 +3,7 @@
  * 规则：stores 禁止直接操作地图图层或 DOM（04 §3.1），编排由 map-base/layerControl 完成。
  */
 import { defineStore } from 'pinia'
-import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/config'
+import { DEFAULT_CENTER, DEFAULT_ZOOM, BASEMAPS, DEFAULT_BASEMAP_ID } from '@/config'
 import { CATEGORY_SYMBOLS, CATEGORY_ORDER } from '@/config/symbols'
 
 /** 设施图层树节点 id 与大类编码的映射关系（kebab-case，与 theme-viz 命名风格一致） */
@@ -11,9 +11,26 @@ const FACILITY_LAYER_IDS = CATEGORY_ORDER.map((code) => `facility-${code.toLower
 
 export const useMapStore = defineStore('map', {
   state: () => ({
-    /** 图层树三组：底图 / 设施 / 分析结果（FR-M1-05 处理规则 1） */
+    /** 图层树四组：底图 / 基础数据 / 设施 / 分析结果（FR-M1-05 处理规则 1） */
     layers: [
-      { id: 'basemap', group: 'basemap', name: '底图', visible: true, opacity: 1 },
+      /**
+       * 底图组：多选可叠加（2026-12-03）。原本只有一条"底图"且不可关闭，
+       * 但本地切片不含地名/水系，必须能叠一层在线底图才有地理参照。
+       * 同组可同时勾选多层，顺序由 config.BASEMAPS 的 zIndex 决定。
+       */
+      ...BASEMAPS.map((item) => ({
+        id: `basemap-${item.id}`,
+        group: 'basemap',
+        basemapId: item.id,
+        name: item.name,
+        visible: item.id === DEFAULT_BASEMAP_ID,
+        opacity: 1,
+      })),
+      /**
+       * 居住点：可达性分数的统计单元，3041 个小区点。
+       * 默认关闭——zoom 11 下全部铺开会糊成一片，用户需要时再勾选。
+       */
+      { id: 'residential', group: 'base', name: '居住点（3041）', visible: false, opacity: 1 },
       ...FACILITY_LAYER_IDS.map((id, index) => {
         const code = CATEGORY_ORDER[index]
         return {
@@ -56,19 +73,34 @@ export const useMapStore = defineStore('map', {
       state.layers
         .filter((item) => item.group === 'facility')
         .every((item) => item.visible),
+
+    /**
+     * 当前可见的底图条目。
+     * @returns {Array} 底图图层数组
+     */
+    visibleBasemaps: (state) => state.layers.filter((item) => item.group === 'basemap' && item.visible),
   },
 
   actions: {
     /**
-     * 切换图层显隐（FR-M1-05：底图不可关闭）。
+     * 切换图层显隐（FR-M1-05：底图不可全部关闭）。
+     *
+     * 底图组自 2026-12-03 起支持多选叠加，所以不再一律拒绝；
+     * 但"一屏至少有一层底图"这条底线保留——关最后一层时直接忽略，
+     * 否则地图底下会露出 Leaflet 容器灰底，看起来像加载失败。
+     *
      * @param {string} layerId 图层标识
      * @param {boolean} visible 是否可见
      */
     setLayerVisible(layerId, visible) {
       const layer = this.getLayerById(layerId)
-      if (layer && layer.group !== 'basemap') {
-        layer.visible = visible
+      if (!layer) {
+        return
       }
+      if (layer.group === 'basemap' && !visible && this.visibleBasemaps.length <= 1) {
+        return
+      }
+      layer.visible = visible
     },
 
     /**
@@ -84,7 +116,8 @@ export const useMapStore = defineStore('map', {
     },
 
     /**
-     * 切换底图（FR-M1-06）。
+     * 记录最近一次切换的底图（FR-M1-06 输出 basemap:change 用）。
+     * 可见性仍以 layers 的 basemap 组为准——叠加模式下"当前底图"不止一个。
      * @param {string} basemap 底图标识
      */
     setBasemap(basemap) {

@@ -28,7 +28,7 @@ vi.mock('@/core/mapInstance', () => ({
   isMapReady: vi.fn(() => true),
 }))
 
-import { applyClassBreaks, buildClassBreakLegend } from '../index'
+import { applyClassBreaks, buildClassBreakLegend, resetBoundaryCache } from '../index'
 import { calcClassBreaks, levelOf, equalIntervalBreaks } from '../classBreaks'
 import { removeFromMap } from '@/core/layerRegistry'
 
@@ -79,9 +79,17 @@ function setupMock({ stats = STREET_STATS, boundaryFeatures = null } = {}) {
       return { addTo: vi.fn(), options: opts, layers }
     }),
   }
-  createFeatureServerMock.mockReturnValue({
-    queryFeatures: vi.fn().mockResolvedValue({ data: { featureSet: { features } } }),
-  })
+  // 实现已改为直接走 IGServer REST（fetch）：MapGIS SDK 的 queryFeatures 是回调式，
+  // Promise 写法拿到的永远是 undefined，边界会变成空集
+  const payload = {
+    features: features.map((item) => ({
+      attributes: item.attributes,
+      geometry: { rings: item.geometry.coordinates },
+    })),
+  }
+  globalThis.fetch = vi.fn(() =>
+    Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload) }),
+  )
   const fakeMap = { removeLayer: vi.fn(), addLayer: vi.fn() }
   getMapMock.mockReturnValue(fakeMap)
   return { bindTooltips, fakeMap }
@@ -118,10 +126,13 @@ describe('分级断点算法（FR-M3-02 规则 2）', () => {
 describe('FR-M3-02 分级设色编排', () => {
   beforeEach(() => {
     removeFromMap('theme-class-breaks')
+    // 边界要素有缓存，用例之间必须清，否则第二个用例拿到的是上一个的假数据
+    resetBoundaryCache()
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    delete globalThis.fetch
   })
 
   it('AC-M3-02-1：street+count 下图例含 5 个区间，区间端点覆盖数据 min/max', async () => {

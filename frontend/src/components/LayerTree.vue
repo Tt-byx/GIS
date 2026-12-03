@@ -17,10 +17,10 @@
           <input
             type="checkbox"
             :checked="layer.visible"
-            :disabled="layer.group === 'basemap'"
             @change="onToggle(layer, $event)"
           />
           <span class="layer-name">{{ layer.name }}</span>
+          <span v-if="layer.group === 'basemap'" class="layer-badge">可叠加</span>
         </label>
         <div
           v-if="layer.group !== 'basemap'"
@@ -51,6 +51,7 @@ const store = useMapStore()
 
 const groups = [
   { id: 'basemap', name: '底图' },
+  { id: 'base', name: '基础数据' },
   { id: 'facility', name: '设施' },
   { id: 'analysis', name: '分析结果' },
 ]
@@ -65,12 +66,20 @@ function groupedLayers(groupId) {
 }
 
 /**
- * 切换图层显隐（FR-M1-05：底图不可关）。
+ * 切换图层显隐（FR-M1-05：底图不可全部关闭）。
+ *
+ * 回写 event.target.checked：底图关最后一层时 store 会拒绝，若不把 DOM 拉回去，
+ * 勾选框会停在"未勾选"而地图仍显示该底图，状态和画面直接打架。
+ *
  * @param {object} layer 图层条目
  * @param {Event} event change 事件
  */
 function onToggle(layer, event) {
   emit('layer-toggle', { layerId: layer.id, visible: event.target.checked })
+  const latest = store.getLayerById(layer.id)
+  if (latest && latest.visible !== event.target.checked) {
+    event.target.checked = latest.visible
+  }
 }
 
 /**
@@ -128,6 +137,16 @@ function onOpacity(layer, event) {
   min-width: 24px;
   color: #606266;
   font-size: 12px;
+}
+
+.layer-badge {
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #f0f9eb;
+  color: #67c23a;
+  font-size: 11px;
+  line-height: 16px;
 }
 
 input[type='range'] {
