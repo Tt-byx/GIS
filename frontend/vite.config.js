@@ -23,5 +23,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/__tests__/**/*.spec.js'],
+    // 沙箱限制 vitest fork 进程的临时文件 IPC（EPERM），改用线程池共享内存
+    pool: 'threads',
   },
 })

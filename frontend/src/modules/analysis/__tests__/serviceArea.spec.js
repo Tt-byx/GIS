@@ -138,7 +138,7 @@ describe('FR-M4-02 网络服务区分析', () => {
   it('渲染服务区图层组并添加到地图', () => {
     const addLayerMock = vi.fn()
     const addToMock = vi.fn()
-    const fakeGroup = { addLayer: addLayerMock, addTo: addToMock }
+    const fakeGroup = { addLayer: addLayerMock, addTo: addToMock, eachLayer: vi.fn() }
     const fakeMap = {}
 
     globalThis.L = {

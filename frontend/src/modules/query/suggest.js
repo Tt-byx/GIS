@@ -48,7 +48,7 @@ export function normalizeName(text) {
     return ''
   }
   let out = text.replace(/\s+/g, '')
-  out = out.replace(/[（(【\[]([^）)】\]]*)[）)】\]]/g, '')
+  out = out.replace(/[（(【[]([^）)】\]]*)[）)】\]]/g, '')
   out = out.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
   return out.toLowerCase()
 }
