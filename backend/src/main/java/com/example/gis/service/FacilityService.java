@@ -30,7 +30,8 @@ import java.util.Set;
  * <p>实现的四条硬约束：
  * <ol>
  *   <li>参数以 AND 组合，空值一律忽略，MUST NOT 拼出 {@code AND x = ''}；</li>
- *   <li>{@code keyword} 转成 {@code LIKE '%kw%'}，{@code %}、{@code _}、{@code '} 全部转义；</li>
+ *   <li>{@code keyword} 转成 {@code LIKE '%kw%'}：{@code '} 双写转义，{@code %}、{@code _}
+ *       因 IGServer 10.7 不支持 ESCAPE 而剥离；剥离后为空按无匹配返回空页，MUST NOT 拼成全表匹配；</li>
  *   <li>排序固定 {@code FAC_CODE ASC}，保证翻页不重不漏；</li>
  *   <li>输出字段白名单显式列举，{@code FID}、{@code OBJECTID} 不可能被抓出来（A-05）。</li>
  * </ol>
@@ -101,6 +102,14 @@ public class FacilityService {
             throw new BizException(ErrorCode.OUT_OF_RANGE);
         }
 
+        // keyword 只由 % / _ 组成时，剔除通配符后没有可检索内容。若照常拼进 WHERE 会退化成
+        // NAME LIKE '%%'——实测命中全表 5534 条，用户搜 "%" 却拿到全部数据。IGServer 10.7
+        // 不支持 ESCAPE，无法按字面量匹配通配符，这里直接返回空页（语义上也没有名字含 %）。
+        if (kw != null && stripWildcards(kw).isEmpty()) {
+            log.debug("keyword 仅含通配符，按无匹配返回空页 kw={}", kw);
+            return PageResult.of(0, page, size, List.of());
+        }
+
         String where = buildWhere(cat1, cat2, district, street, kw, st);
         IgsClient.FeaturePage featurePage =
                 igsClient.queryFeaturePage(LAYER_FACILITY, where, OUT_FIELDS, ORDER_BY, page, size);
@@ -140,7 +149,7 @@ public class FacilityService {
             // IGServer 10.7 的 MapServer 不支持 ESCAPE 子句：带 ESCAPE '\' 时静默返回 0 行（实测
             // name like '%幼儿园%' 不带 ESCAPE 命中 327 条、带 ESCAPE 命中 0 条）。
             // 因此不能靠 LIKE 转义，改为剔除 % 与 _ 两个通配符，保证用户输入不被当成模式匹配。
-            String kw = keyword.replace("%", "").replace("_", "");
+            String kw = stripWildcards(keyword);
             if (!kw.isEmpty()) {
                 conditions.add("NAME LIKE " + literal("%" + kw + "%"));
             }
@@ -166,6 +175,18 @@ public class FacilityService {
     /** 单引号字面量：{@code '} 双写，避免闭合 SQL 片段。 */
     private static String literal(String value) {
         return "'" + value.replace("'", "''") + "'";
+    }
+
+    /**
+     * 剔除 LIKE 通配符（{@code %}、{@code _}）。
+     * IGServer 10.7 不支持 ESCAPE，只能靠剥离保证用户输入不被当作模式；
+     * 剥离后为空说明关键字本身只有通配符，调用方须按"无匹配"处理，不能拼成全表匹配。
+     *
+     * @param keyword 已归一化的关键字（非 null）
+     * @returns 可安全嵌入 LIKE 的关键字片段
+     */
+    static String stripWildcards(String keyword) {
+        return keyword.replace("%", "").replace("_", "");
     }
 
     // ---------------------------------------------------------------- 属性映射

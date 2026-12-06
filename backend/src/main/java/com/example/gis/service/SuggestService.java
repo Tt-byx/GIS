@@ -101,8 +101,11 @@ public class SuggestService {
 
     private List<SuggestItem> fetchFromAmap(String keyword, String city) {
         if (amapKey.isEmpty()) {
-            log.error("amap.key 未配置，请通过环境变量 AMAP_KEY 注入");
-            throw new BizException(ErrorCode.IGS_UNAVAILABLE);
+            // 部署侧配置缺失，属于系统故障而不是"上游连接失败"：原先抛 3001 会让运维去查
+            // IGServer（提示语写死了"请检查 IGServer 是否启动"），方向完全错。契约 C-31
+            // 只允许逐字使用错误码主表里的 msg，因此这里改用 5000，真实原因写日志。
+            log.error("联想的 amap.key 未配置（环境变量 AMAP_KEY）：这是高德 Web 服务 Key，与 IGServer 无关");
+            throw new BizException(ErrorCode.SYSTEM_ERROR);
         }
         String body;
         try {
@@ -120,7 +123,8 @@ public class SuggestService {
             throw new BizException(ErrorCode.IGS_ERROR);
         } catch (ResourceAccessException e) {
             // 超时不打印异常消息，避免 URL 中的 key 进入日志
-            log.warn("suggest 上游访问失败 type={} kw={}", e.getCause() == null ? "unknown" : e.getCause().getClass().getSimpleName(), keyword);
+            log.warn("suggest 高德接口访问失败（超时/连接不上）type={} kw={}",
+                    e.getCause() == null ? "unknown" : e.getCause().getClass().getSimpleName(), keyword);
             throw new BizException(ErrorCode.IGS_UNAVAILABLE);
         }
         return parse(body, keyword);

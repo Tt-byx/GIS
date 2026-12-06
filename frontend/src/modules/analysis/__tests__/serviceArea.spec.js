@@ -138,12 +138,17 @@ describe('FR-M4-02 网络服务区分析', () => {
   it('渲染服务区图层组并添加到地图', () => {
     const addLayerMock = vi.fn()
     const addToMock = vi.fn()
-    const fakeGroup = { addLayer: addLayerMock, addTo: addToMock, eachLayer: vi.fn() }
+    const bringToBack = vi.fn()
+    const eachLayerMock = vi.fn()
+    // LayerGroup 的真实实现带 eachLayer（渲染后用 bringToBack 压到底层），桩要一起给
+    const fakeGroup = { addLayer: addLayerMock, addTo: addToMock, eachLayer: eachLayerMock }
     const fakeMap = {}
+    // eachLayer 要真的把子图层回调出来，bringToBack 才走得到
+    eachLayerMock.mockImplementation((cb) => [{ bringToBack }].forEach(cb))
 
     globalThis.L = {
       layerGroup: vi.fn(() => fakeGroup),
-      geoJSON: vi.fn(() => ({})),
+      geoJSON: vi.fn(() => ({ bringToBack })),
     }
     getMapMock.mockReturnValue(fakeMap)
 
@@ -160,5 +165,7 @@ describe('FR-M4-02 网络服务区分析', () => {
     expect(group).not.toBeNull()
     expect(addToMock).toHaveBeenCalledWith(fakeMap)
     expect(addLayerMock).toHaveBeenCalled()
+    // 服务区面必须压到设施点之下，否则半透明面会盖住查询高亮
+    expect(bringToBack).toHaveBeenCalled()
   })
 })

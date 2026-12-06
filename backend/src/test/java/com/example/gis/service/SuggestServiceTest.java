@@ -116,6 +116,21 @@ class SuggestServiceTest {
     }
 
     @Test
+    void 未配置高德Key返回5000而不是3001() {
+        // 配置缺失是服务端部署问题，报 3001 会让运维去查 IGServer（提示语写死了"请检查 IGServer"），
+        // 方向完全错。契约只允许用主表里的 msg，因此归到 5000，真实原因留在日志。
+        Cache<String, List<SuggestItem>> localCache = Caffeine.newBuilder().maximumSize(8).build();
+        SuggestService noKey = new SuggestService("", new ObjectMapper(), localCache, RestClient.builder().build());
+
+        assertThatThrownBy(() -> noKey.suggest("红钢城", "武汉", 10))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SYSTEM_ERROR);
+        // 未配置时不应发起任何外网请求（MockRestServiceServer 没有任何 expectation，发出即失败）
+        server.verify();
+    }
+
+    @Test
     void 配额超限返回5001() {
         server.expect(requestTo(org.hamcrest.Matchers.containsString("keywords=")))
                 .andRespond(withSuccess("{\"status\":\"0\",\"info\":\"DAILY_QUERY_OVER_LIMIT\",\"infocode\":\"10003\"}",

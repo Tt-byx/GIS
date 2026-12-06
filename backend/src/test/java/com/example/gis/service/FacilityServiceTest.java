@@ -105,6 +105,32 @@ class FacilityServiceTest {
     }
 
     @Test
+    @DisplayName("keyword 只由通配符组成时返回空页，不退化成全表匹配")
+    void shouldReturnEmptyWhenKeywordIsOnlyWildcards() {
+        // 2026-12-04 修复：keyword=% 或 _ 剥离后为空的旧实现直接把条件丢掉，等于查询全部 5534 条
+        PageResult<FacilityDto> result = facilityService.query(null, null, null, null, "%_%", "ALL", 1, 20);
+
+        assertThat(result.getTotal()).isZero();
+        assertThat(result.getList()).isEmpty();
+        assertThat(result.getPage()).isEqualTo(1);
+        verify(igsClient, never())
+                .queryFeaturePage(anyString(), anyString(), anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    @Test
+    @DisplayName("夹在关键字里的通配符被剥离，剩余部分仍按包含匹配")
+    void shouldStripWildcardsInsideKeyword() {
+        when(igsClient.queryFeaturePage(anyString(), anyString(), anyString(), anyString(), anyInt(), anyInt()))
+                .thenReturn(new IgsClient.FeaturePage(0, List.of()));
+
+        facilityService.query(null, null, null, null, "%红%钢_城%", "ALL", 1, 20);
+
+        ArgumentCaptor<String> where = ArgumentCaptor.forClass(String.class);
+        verify(igsClient).queryFeaturePage(anyString(), where.capture(), anyString(), anyString(), anyInt(), anyInt());
+        assertThat(where.getValue()).isEqualTo("NAME LIKE '%红钢城%'");
+    }
+
+    @Test
     @DisplayName("输出字段白名单不含 FID / OBJECTID，避免内部字段外泄")
     void shouldExcludeInternalFields() {
         // 按逗号切分后逐个比对：不能用 contains("FID")，CONFIDENCE 里就含 FID 三个字母

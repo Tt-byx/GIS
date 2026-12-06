@@ -117,11 +117,32 @@ class AccessibilityServiceTest {
         // 若仍用 matrix.getParent() 推目录会去 data/od/clean/ 找表 → 2002。
         AccessibilityService service = new AccessibilityService(null, null);
 
-        Path dir = service.resolveDir("./data");
+        Path dir = service.resolveDir(projectRoot().resolve("data").toString());
         assertThat(dir.resolve("clean").resolve("facility_clean.csv")).exists();
         assertThat(dir.resolve("clean").resolve("residential_clean.csv")).exists();
         // 矩阵可以换目录，清洗表路径不受影响
         assertThat(dir.resolve("od").resolve("od_matrix.csv")).exists();
+    }
+
+    /**
+     * 定位项目根目录。
+     *
+     * <p>原来直接用相对路径 {@code ./data}，隐含"工作目录=项目根"的假设；
+     * 而 Surefire 的工作目录是 {@code backend/}，于是这条用例在 mvn test 下恒红
+     * （IDE 里跑又恰好绿），等于把回归保护废掉了。这里从当前目录逐级上溯，找得到
+     * {@code data/clean} 的那一层就是根，Maven、IDE、CI 都成立。
+     *
+     * @return 项目根目录绝对路径；找不到时回落当前目录
+     */
+    private static Path projectRoot() {
+        Path current = Path.of("").toAbsolutePath();
+        for (int depth = 0; depth < 4 && current != null; depth++) {
+            if (Files.isDirectory(current.resolve("data").resolve("clean"))) {
+                return current;
+            }
+            current = current.getParent();
+        }
+        return Path.of("").toAbsolutePath();
     }
 
     @Test

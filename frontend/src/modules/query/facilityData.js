@@ -1,5 +1,5 @@
 /**
- * 设施点数据层（R4 集成件）：从要素服务全量拉取设施、按五类建分类符号图层并登记。
+ * 设施点数据层（R4 集成件）：经后端 API-02 全量拉取设施、按五类建分类符号图层并登记。
  *
  * 为什么在 R4：分类符号渲染（FR-M3-01）本就是 R4 的 T-045 产出，且热力/聚合/分级/
  * 图表联动（全部依赖全量点位数据）都是 R4 功能的前置。
@@ -9,17 +9,8 @@
  */
 import { getMap } from '@/core/mapInstance'
 import { registerLayer, removeFromMap } from '@/core/layerRegistry'
-import { createFeatureServer } from '@/core/serviceFactory'
-import { LAYERS } from '@/config'
 import { CATEGORY_SYMBOLS, CATEGORY_ORDER, shapeToHtml } from '@/config/symbols'
-import { mapGdbFeature } from './spatialQuery'
 import { fetchFacilities } from '@/api/facility'
-
-/** 设施子图层号（LAYERS.LAYER_FACILITY = 'wh_facility/0'） */
-const FACILITY_SUB_LAYER_ID = String(LAYERS.LAYER_FACILITY).split('/')[1] || '0'
-
-/** 全量拉取上限：三区 3000+ 设施（T-014 完成标志），取 8000 富余 */
-const ALL_FACILITIES_LIMIT = 8000
 
 /** 五类设施图层的登记 id 列表（与 mapStore FACILITY_LAYER_IDS 一致） */
 export const FACILITY_LAYER_IDS = CATEGORY_ORDER.map((code) => `facility-${code.toLowerCase()}`)
@@ -27,9 +18,7 @@ export const FACILITY_LAYER_IDS = CATEGORY_ORDER.map((code) => `facility-${code.
 /** @type {Array<object> | null} 已加载的全量设施（02 §6.2 结构），供热力/聚合/图表复用 */
 let facilityCache = null
 
-/** zondy queryFeatures 的超时：该 SDK 在本环境不回调（见 docs 缺陷记录），不能无限等 */
-const ZONDY_TIMEOUT_MS = 4000
-/** 走 API-02 兜底时的每页条数（契约上限 200，实测 size>200 直接返回 1002 参数错误） */
+/** 每页条数（契约上限 200，实测 size>200 直接返回 1002 参数错误） */
 const API_PAGE_SIZE = 200
 /**
  * 分页并发数。
@@ -42,38 +31,6 @@ const API_PAGE_SIZE = 200
 const API_CONCURRENCY = 6
 /** 单页重试次数（网络抖动时补一次就能救回来，不值得整层失败） */
 const API_PAGE_RETRY = 2
-
-/**
- * 经 zondy 要素服务拉取（原始路径）。SDK 可能既不成功也不失败，因此套超时。
- * @returns {Promise<Array<object> | null>} 超时或异常返回 null
- */
-function fetchViaZondy() {
-  return Promise.race([
-    new Promise((resolve) => {
-      try {
-        const server = createFeatureServer()
-        server.queryFeatures(
-          {
-            layerId: FACILITY_SUB_LAYER_ID,
-            returnGeometry: true,
-            outSrs: 'EPSG:4490',
-            resultRecordCount: ALL_FACILITIES_LIMIT,
-          },
-          (res) => {
-            const featureSet = res && res.data && res.data.featureSet
-            const features = featureSet && Array.isArray(featureSet.features) ? featureSet.features : []
-            resolve(features.length ? features.map(mapGdbFeature) : null)
-          },
-          () => resolve(null),
-        )
-      } catch (err) {
-        console.warn('要素服务查询异常，改用 API-02 兜底', err)
-        resolve(null)
-      }
-    }),
-    new Promise((resolve) => setTimeout(() => resolve(null), ZONDY_TIMEOUT_MS)),
-  ])
-}
 
 /**
  * 单页拉取（失败退避重试）。
@@ -133,12 +90,16 @@ async function fetchViaApi() {
 
 /**
  * 拉取全部设施并映射为契约结构（02 §6.2）。
- * 优先 zondy 要素服务；该 SDK 无回调时回落到后端 API-02，保证初始化不被卡死。
+ *
+ * 只走后端 API-02：起初还想经 zondy 要素服务直连 IGServer，但 `queryFeatures` 传
+ * FeatureServer 地址必被 SDK 拒绝（控制台红字"queryFeatures接口不支持传入url取值为
+ * .../FeatureServer"），传 MapServer 地址本环境又不回调。这条死路径除了刷红报错没有收益，
+ * 2026-12-04 移除；API-02 本身走 IGServer MapServer，少一跳反而更快。
+ *
  * @returns {Promise<Array<object>>}
  */
 export async function fetchAllFacilities() {
-  const viaZondy = await fetchViaZondy()
-  const raw = viaZondy && viaZondy.length ? viaZondy : await fetchViaApi()
+  const raw = await fetchViaApi()
   return raw.filter((item) => Number.isFinite(item.lon) && Number.isFinite(item.lat))
 }
 

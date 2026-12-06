@@ -48,6 +48,7 @@ export function normalizeName(text) {
     return ''
   }
   let out = text.replace(/\s+/g, '')
+  // 方括号在字符类里是普通字符，不需要转义（写成 \[ 会被 no-useless-escape 判错）
   out = out.replace(/[（(【[]([^）)】\]]*)[）)】\]]/g, '')
   out = out.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
   return out.toLowerCase()
