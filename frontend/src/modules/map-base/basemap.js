@@ -266,8 +266,14 @@ async function fetchTiandituToken() {
  */
 function buildTiandituLayer(type, token, zIndex) {
   const layerType = type === 'tianditu_img' ? 'img' : 'vec'
-  const url = `https://tiles.tianditu.gov.cn/dataService/${layerType}?T=${layerType}_w&x={x}&y={y}&l={z}&tk=${token}`
+  // 天地图 WMTS：主机为 t0..t7 子域轮询（tiles.tianditu.gov.cn 已无 DNS 记录），
+  // 浏览器端 Key 必须由页面发起请求，故前端拼 URL、后端不下发瓦片代理。
+  const url =
+    `https://t{s}.tianditu.gov.cn/${layerType}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0` +
+    `&LAYER=${layerType}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles` +
+    `&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`
   return globalThis.L.tileLayer(url, {
+    subdomains: ['0', '1', '2', '3', '4', '5', '6', '7'],
     minZoom: MIN_ZOOM,
     maxZoom: MAX_ZOOM,
     crossOrigin: true,

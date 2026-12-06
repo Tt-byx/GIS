@@ -28,9 +28,11 @@ export const TILE_SERVICE_NAME = 'wh_facility_tile'
  * 用 multiply（正片叠底）让白底自然消失：白 × 底 = 底，黑路网 × 底 = 黑，正好当一层路网注记。
  */
 export const BASEMAPS = [
-  { id: 'gaode-vec', name: '高德街道图', zIndex: 2 },
+  { id: 'tianditu_img', name: '天地图影像', zIndex: 0 },
   { id: 'gaode-img', name: '高德卫星影像', zIndex: 1 },
-  { id: 'mapgis', name: 'MapGIS 本地切片', zIndex: 3, blend: 'multiply' },
+  { id: 'tianditu_vec', name: '天地图矢量', zIndex: 2 },
+  { id: 'gaode-vec', name: '高德街道图', zIndex: 3 },
+  { id: 'mapgis', name: 'MapGIS 本地切片', zIndex: 4, blend: 'multiply' },
 ]
 
 /** 默认开启的底图 id（打开页面即可见，其余按需在图层树勾选） */

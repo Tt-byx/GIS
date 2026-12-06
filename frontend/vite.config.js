@@ -11,6 +11,9 @@ export default defineConfig({
     },
   },
   server: {
+    // 监听 0.0.0.0，队友可用本机局域网 IP 访问（后端仍由 vite 代理到 localhost:8080，队友无需直连）
+    host: true,
+    port: 5173,
     proxy: {
       '/api': { target: 'http://localhost:8080', changeOrigin: true },
       '/igs': { target: 'http://localhost:6163', changeOrigin: true },
