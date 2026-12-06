@@ -6,21 +6,36 @@
 import { IGS_BASE, MAP_DOC_NAME } from '@/config'
 
 /**
- * 拼装要素服务 URL。
- * @param {string} [docName] 地图文档名，默认取配置
- * @returns {string} 形如 /igs/rest/services/wh_facility_main/FeatureServer
+ * 取当前页面 origin（含协议/主机/端口）。
+ *
+ * 为什么必须带 origin：Zondy SDK 的 `queryFeatures` 会用正则校验 URL，
+ * 只接受「协议 + host:port + /…/igs/rest/…/FeatureServer」的绝对地址；
+ * 传 `/igs/rest/...` 这类相对地址会直接抛「queryFeatures接口不支持传入url取值」，
+ * 点选/框选/周边查询全部失效（2026-12-06 验收发现）。
+ * 本机开发时 origin 是 http://127.0.0.1:5173，/igs 由 Vite 代理到 6163；
+ * 部署后同源由 Nginx 反代，仍然成立。
+ * @returns {string} 形如 http://127.0.0.1:5173
  */
-export function buildFeatureServerUrl(docName = MAP_DOC_NAME) {
-  return `${IGS_BASE}/rest/services/${docName}/FeatureServer`
+function currentOrigin() {
+  return typeof window !== 'undefined' && window.location ? window.location.origin : ''
 }
 
 /**
- * 拼装地图文档服务 URL。
+ * 拼装要素服务 URL（绝对地址，满足 Zondy SDK 的 URL 校验）。
  * @param {string} [docName] 地图文档名，默认取配置
- * @returns {string} 形如 /igs/rest/services/wh_facility_main/MapServer
+ * @returns {string} 形如 http://127.0.0.1:5173/igs/rest/services/wh_facility_main/FeatureServer
+ */
+export function buildFeatureServerUrl(docName = MAP_DOC_NAME) {
+  return `${currentOrigin()}${IGS_BASE}/rest/services/${docName}/FeatureServer`
+}
+
+/**
+ * 拼装地图文档服务 URL（绝对地址，原因同上）。
+ * @param {string} [docName] 地图文档名，默认取配置
+ * @returns {string} 形如 http://127.0.0.1:5173/igs/rest/services/wh_facility_main/MapServer
  */
 export function buildMapServerUrl(docName = MAP_DOC_NAME) {
-  return `${IGS_BASE}/rest/services/${docName}/MapServer`
+  return `${currentOrigin()}${IGS_BASE}/rest/services/${docName}/MapServer`
 }
 
 /**
