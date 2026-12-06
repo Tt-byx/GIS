@@ -27,7 +27,19 @@
 | `API-07` | POST | `/api/v1/export/excel` | 导出 | FR-M5-04 | P1 |
 | `API-08` | GET | `/api/v1/health` | 健康检查 | FR-M1-01 | P0 |
 
-**不在本清单内的接口，MUST 视为不存在。Agent 调用或实现它们，判定为 `G-01` 违反。**
+**用户认证组（2026-12-06 新增，独立于上表 8 个业务接口）：**
+
+| # | 方法 | 路径 | 用途 | 鉴权 |
+|---|---|---|---|---|
+| `API-09` | POST | `/api/v1/auth/register` | 注册 | 无 |
+| `API-10` | POST | `/api/v1/auth/login` | 登录，返回令牌 | 无 |
+| `API-11` | GET | `/api/v1/auth/me` | 当前用户 | 需令牌 |
+| `API-12` | POST | `/api/v1/auth/logout` | 退出 | 需令牌 |
+
+除 `API-09`/`API-10`/`API-08` 外，`/api/v1/**` 均需请求头 `Authorization: Bearer <token>`；
+令牌缺失或过期返回 `1005`。
+
+**不在本清单（业务 8 个 + 认证 4 个）内的接口，MUST 视为不存在。Agent 调用或实现它们，判定为 `G-01` 违反。**
 
 ---
 

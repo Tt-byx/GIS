@@ -36,9 +36,30 @@ import { runExport } from '@/modules/report/export'
 import { fetchDict } from '@/api/meta'
 import { fetchDistrictStats } from '@/api/stats'
 import { eventBus, EVENTS } from '@/core/eventBus'
+import LoginView from '@/views/LoginView.vue'
+import { useAuthStore } from '@/stores/authStore'
+import { setUnauthorizedHandler } from '@/api/http'
 
 const filterStore = useFilterStore()
 const mapStore = useMapStore()
+const auth = useAuthStore()
+
+// 令牌失效（1005）时清空登录态并回到登录页；整页刷新可让地图/数据重新按登录态初始化
+setUnauthorizedHandler(() => {
+  auth.clear()
+  window.location.reload()
+})
+
+/** 登录成功：整页刷新，避免地图在未登录状态下已初始化过 */
+function handleLoginSuccess() {
+  window.location.reload()
+}
+
+/** 退出登录 */
+async function handleLogout() {
+  await auth.logout()
+  window.location.reload()
+}
 
 // 当前左侧激活 Tab
 const activeTab = ref('layers') // 'layers' | 'query' | 'analysis' | 'report'
@@ -440,6 +461,10 @@ const panelDict = computed(() => {
 })
 
 onMounted(async () => {
+  // 未登录时主界面不渲染，直接跳过初始化（避免地图容器不存在导致报错）
+  if (!auth.isLoggedIn) {
+    return
+  }
   // ensureMap 首次调用会同步返回 null（内部 initMap 是异步的），必须等 map:ready 再取实例，
   // 否则下面 map.on(...) 抛 TypeError 会中断整个 mounted 钩子，导致字典/图表/设施层全部不加载
   let map = ensureMap('map')
@@ -1186,7 +1211,9 @@ async function handleExportReport(format) {
 </script>
 
 <template>
-  <div class="app-layout">
+  <!-- 未登录只渲染登录页；登录成功后整页刷新，保证地图与数据按登录态初始化 -->
+  <LoginView v-if="!auth.isLoggedIn" @success="handleLoginSuccess" />
+  <div v-else class="app-layout">
     <!-- 顶栏与地图工具条 -->
     <header class="app-topbar">
       <div class="brand-title">武汉市三区五类公共服务设施 WebGIS 平台</div>
@@ -1200,6 +1227,11 @@ async function handleExportReport(format) {
         <button type="button" class="btn btn-warning" title="清除量算" @click="clearMeasure">清测</button>
         <button type="button" class="btn" title="全屏切换" @click="toggleFullscreen">全屏</button>
         <button type="button" class="btn btn-primary" title="导出地图截图" @click="screenshot">截图</button>
+      </div>
+      <div class="user-area">
+        <span class="user-avatar">{{ auth.initial }}</span>
+        <span class="user-name">{{ auth.displayName }}</span>
+        <button type="button" class="btn" title="退出登录" @click="handleLogout">退出</button>
       </div>
     </header>
 
@@ -1699,6 +1731,35 @@ async function handleExportReport(format) {
 .map-toolbar {
   display: flex;
   gap: 6px;
+}
+/* 顶栏用户区：头像 + 显示名 + 退出 */
+.user-area {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid #334155;
+}
+.user-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #7c3aed;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.user-name {
+  font-size: 12px;
+  color: #cbd5e1;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .btn {
   padding: 4px 10px;
