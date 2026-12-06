@@ -16,6 +16,16 @@ import { initBasemaps } from './basemap'
 /** 视野历史栈（FR-M1-02 处理规则 3：深度上限 10） */
 const MAX_HISTORY = 10
 const viewHistory = []
+let navigatingHistory = false
+
+function isSameView(a, b) {
+  if (!a || !b) return false
+  return (
+    a.zoom === b.zoom &&
+    Math.abs(a.center[0] - b.center[0]) < 1e-6 &&
+    Math.abs(a.center[1] - b.center[1]) < 1e-6
+  )
+}
 
 /**
  * 健康检查（FR-M1-01 处理规则 1：IGServer 组件须 UP）。
@@ -42,6 +52,14 @@ async function checkHealth() {
  * @param {{center: Array<number>, zoom: number}} view 当前视野
  */
 function pushHistory(view) {
+  if (navigatingHistory) {
+    navigatingHistory = false
+    return
+  }
+  const last = viewHistory[viewHistory.length - 1]
+  if (isSameView(last, view)) {
+    return
+  }
   viewHistory.push({ center: [...view.center], zoom: view.zoom })
   if (viewHistory.length > MAX_HISTORY) {
     viewHistory.shift()
@@ -53,7 +71,17 @@ function pushHistory(view) {
  * @returns {{center: Array<number>, zoom: number} | null} 上一视野
  */
 export function popHistory() {
-  return viewHistory.length > 1 ? viewHistory[viewHistory.length - 2] : null
+  if (viewHistory.length <= 1) {
+    return null
+  }
+  navigatingHistory = true
+  viewHistory.pop()
+  return viewHistory[viewHistory.length - 1]
+}
+
+/** 结束一次历史回退（供 zoom.prevView 在 setView 后重置标记，避免无 moveend 时卡死） */
+export function endHistoryNavigation() {
+  navigatingHistory = false
 }
 
 /**

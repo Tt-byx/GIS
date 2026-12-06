@@ -4,7 +4,7 @@
  */
 import { getMap, isMapReady } from '@/core/mapInstance'
 import { DEFAULT_CENTER, DEFAULT_ZOOM, MIN_ZOOM, MAX_ZOOM } from '@/config'
-import { popHistory } from './mapInit'
+import { popHistory, endHistoryNavigation } from './mapInit'
 
 /**
  * 静默钳制缩放级别到 [MIN_ZOOM, MAX_ZOOM]（FR-M1-02 处理规则 5）。
@@ -72,9 +72,13 @@ export function prevView() {
   if (!prev) {
     return false
   }
-  // popHistory 存的是 [lon, lat]，Leaflet 需要 [lat, lng]
+  // popHistory 存的是 [lon, lat]，Leaflet 需要 [lat, lng]；关闭动画确保立即切换并同步触发 moveend
   const center = prev.center
-  map.setView([center[1], center[0]], prev.zoom)
+  try {
+    map.setView([center[1], center[0]], prev.zoom, { animate: false })
+  } finally {
+    endHistoryNavigation()
+  }
   return true
 }
 

@@ -11,3 +11,33 @@ body {
 #app {
   height: 100%;
 }
+/* 聚合图气泡与散开单点全局样式（Leaflet divIcon 挂在地图容器内，不受 Vue scoped 样式影响） */
+.cluster-bubble {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(37, 99, 235, 0.85);
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+}
+.cluster-dot {
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.3);
+}
+/* 地图全屏兜底样式（保留 50px 顶栏以便随时点击退出全屏） */
+.app-map-container.is-fullscreen {
+  position: fixed !important;
+  top: 50px !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: calc(100vh - 50px) !important;
+  z-index: 2000 !important;
+  background: #eef2f7;
+}

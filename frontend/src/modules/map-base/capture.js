@@ -22,6 +22,8 @@ function timestamp() {
 
 /**
  * 请求/退出全屏（FR-M1-07 处理规则 1）。
+ * 优先调用浏览器原生 Fullscreen API；若环境拒绝或不支持，则切换容器 .is-fullscreen 样式兜底，
+ * 并同步触发 map.invalidateSize() 让底图铺满全屏区域。
  * @returns {Promise<boolean>} 是否已进入全屏
  */
 export async function toggleFullscreen() {
@@ -31,16 +33,52 @@ export async function toggleFullscreen() {
     return false
   }
   const target = map.getContainer().parentNode
-  if (!document.fullscreenElement) {
-    if (target && typeof target.requestFullscreen === 'function') {
-      await target.requestFullscreen()
-      return true
-    }
-    console.warn('当前环境不支持全屏 API')
+  if (!target) {
     return false
   }
-  await document.exitFullscreen()
-  return false
+  const refreshSize = () => {
+    setTimeout(() => {
+      if (typeof map.invalidateSize === 'function') {
+        map.invalidateSize()
+      }
+    }, 60)
+  }
+  const cssActive = target.classList && target.classList.contains('is-fullscreen')
+
+  if (document.fullscreenElement) {
+    try {
+      await document.exitFullscreen()
+    } catch {
+      // 忽略退出异常
+    }
+    target.classList?.remove('is-fullscreen')
+    refreshSize()
+    return false
+  }
+
+  if (cssActive) {
+    target.classList.remove('is-fullscreen')
+    refreshSize()
+    return false
+  }
+
+  if (typeof target.requestFullscreen === 'function') {
+    try {
+      await Promise.race([
+        target.requestFullscreen(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('fullscreen timeout')), 150)),
+      ])
+      if (document.fullscreenElement) {
+        refreshSize()
+        return true
+      }
+    } catch {
+      // 无头浏览器或受限环境可能拒绝或挂起原生全屏，降级为 CSS 视口全屏
+    }
+  }
+  target.classList?.add('is-fullscreen')
+  refreshSize()
+  return true
 }
 
 /**

@@ -7,5 +7,5 @@ export { toggleLayer, changeOpacity, reorderLayers, applyLayerState } from './la
 export { setBasemap, toggleBasemap, addBasemap, removeBasemap, initBasemaps } from './basemap'
 export { initMap, ensureMap, popHistory } from './mapInit'
 export { zoomIn, zoomOut, resetView, prevView } from './zoom'
-export { measure, clearMeasure } from './measure'
+export { measure, clearMeasure, isMeasuring } from './measure'
 export { toggleFullscreen, screenshot } from './capture'

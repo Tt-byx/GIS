@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { ElMessage, ElLoading } from 'element-plus'
 import {
   ensureMap,
@@ -9,6 +9,7 @@ import {
   prevView,
   measure,
   clearMeasure,
+  isMeasuring,
   toggleFullscreen,
   screenshot,
   toggleLayer,
@@ -30,7 +31,7 @@ import { useMapStore } from '@/stores/mapStore'
 import { applyHeatmap, clearHeatmap, applyCluster, clearCluster, applyClassBreaks, clearClassBreaks, loadChartData, buildPieOption, buildBarOption, highlightCategory, locateDistrict, enterCompare, exitCompare } from '@/modules/theme-viz'
 import { buildOriginBuffer, renderBufferLayer } from '@/modules/analysis/buffer'
 import { runServiceArea, renderServiceAreaLayer, isPointInAreas } from '@/modules/analysis/serviceArea'
-import { runAccessibility, renderAccessibilityLayer, nearestResult } from '@/modules/analysis/accessibility'
+import { runAccessibility, renderAccessibilityLayer, nearestResult, ACCESS_LEVEL_COLORS } from '@/modules/analysis/accessibility'
 import { clearAllAnalysisResults, addAnalysisResult } from '@/modules/analysis/resultManage'
 import { runExport } from '@/modules/report/export'
 import { fetchDict } from '@/api/meta'
@@ -50,13 +51,15 @@ setUnauthorizedHandler(() => {
   window.location.reload()
 })
 
-/** 登录成功：整页刷新，避免地图在未登录状态下已初始化过 */
-function handleLoginSuccess() {
-  window.location.reload()
+/** 登录成功：等待主布局挂载后直接初始化地图与数据，无需依赖整页刷新 */
+async function handleLoginSuccess() {
+  await nextTick()
+  await initWorkspace()
 }
 
 /** 退出登录 */
 async function handleLogout() {
+  workspaceInitialized = false
   await auth.logout()
   window.location.reload()
 }
@@ -107,11 +110,11 @@ const isCompareOn = ref(false)
 // 图表数据（T-048，API-04 仅一次请求语义）
 const pieOption = ref(null)
 const barOption = ref(null)
-// 三区概略中心（演示定位用；区边界要素就位后可由后端/边界计算）
+// 三区概略中心（演示定位用；02 §5 研究区：青山区 420107 / 武昌区 420106 / 汉阳区 420105）
 const DISTRICT_CENTERS = {
-  '420111': { lon: 114.34, lat: 30.5 },
-  '420106': { lon: 114.31, lat: 30.55 },
-  '420105': { lon: 114.21, lat: 30.55 },
+  '420107': { lon: 114.39, lat: 30.63, zoom: 13 },
+  '420106': { lon: 114.31, lat: 30.55, zoom: 13 },
+  '420105': { lon: 114.21, lat: 30.55, zoom: 13 },
 }
 
 // 详情面板状态
@@ -145,6 +148,8 @@ const rangeClicks = ref([])
 let rangeLayer = null
 // 最近设施清单（缓冲区分析后展示）
 const analysisDetailList = ref([])
+const accessLegendItems = ref([])
+const isFullscreen = ref(false)
 /** @type {object | null} 起点标记（Leaflet 图层，非响应式） */
 let originMarker = null
 /** 是否已生成过服务区（决定点击设施是否单独算圈） */
@@ -336,6 +341,7 @@ const canRunCategoryAnalysis = computed(
 
 // 选范围：两次地图点击定矩形，服务区只对该范围内的设施做
 function startPickRange() {
+  clearMeasure()
   queryMode.value = null
   isPickingOrigin.value = false
   isPickingRange.value = true
@@ -402,6 +408,7 @@ watch([analysisCategory, analysisCategoryL2, analysisBbox], () => {
 
 // 选点：进入拾取模式，下一次地图点击即为起点
 function startPickOrigin() {
+  clearMeasure()
   queryMode.value = null // 与框选/周边互斥，避免一次点击触发两套逻辑
   isPickingRange.value = false
   isPickingOrigin.value = true
@@ -432,7 +439,7 @@ function setOrigin(point) {
     interactive: false,
     zIndexOffset: 1200,
   }).addTo(map)
-  originMarker.bindTooltip('我的位置', { direction: 'top', offset: [0, -8] })
+  originMarker.bindTooltip('我的位置', { permanent: true, direction: 'top', offset: [0, -8] })
 }
 
 function clearOrigin() {
@@ -460,11 +467,13 @@ const panelDict = computed(() => {
   return { l1NameByCode, l2NameByCode }
 })
 
-onMounted(async () => {
-  // 未登录时主界面不渲染，直接跳过初始化（避免地图容器不存在导致报错）
-  if (!auth.isLoggedIn) {
+let workspaceInitialized = false
+
+async function initWorkspace() {
+  if (workspaceInitialized || !auth.isLoggedIn) {
     return
   }
+  workspaceInitialized = true
   // ensureMap 首次调用会同步返回 null（内部 initMap 是异步的），必须等 map:ready 再取实例，
   // 否则下面 map.on(...) 抛 TypeError 会中断整个 mounted 钩子，导致字典/图表/设施层全部不加载
   let map = ensureMap('map')
@@ -478,6 +487,7 @@ onMounted(async () => {
     })
   }
   if (!map) {
+    workspaceInitialized = false
     console.error('地图初始化超时，跳过依赖地图的初始化步骤')
     return
   }
@@ -535,8 +545,21 @@ onMounted(async () => {
 
   // 居住点图层（可达性分数的统计单元）：默认收起，图层树勾选即显示
   await loadResidentialLayer()
+}
 
+onMounted(async () => {
+  await initWorkspace()
 })
+
+watch(
+  () => auth.isLoggedIn,
+  async (loggedIn) => {
+    if (loggedIn && !workspaceInitialized) {
+      await nextTick()
+      await initWorkspace()
+    }
+  },
+)
 
 // 第一次进「分析」时，若检索面板已经选过类别，就顺手继承过来，省得再选一遍
 watch(activeTab, (tab) => {
@@ -670,7 +693,10 @@ async function handleSearch({ locate = true, resetPage = true } = {}) {
     if (locate && hl.count > 0) {
       const activeMap = getMap()
       if (hl.count > 1 && activeMap && hl.bounds && hl.bounds.isValid()) {
-        activeMap.fitBounds(hl.bounds, { padding: [48, 48], maxZoom: 15 })
+        const size = typeof activeMap.getSize === 'function' ? activeMap.getSize() : { x: 400, y: 400 }
+        const padX = Math.min(48, Math.max(8, Math.floor(size.x * 0.12)))
+        const padY = Math.min(48, Math.max(8, Math.floor(size.y * 0.12)))
+        activeMap.fitBounds(hl.bounds, { padding: [padY, padX], maxZoom: 15 })
       } else {
         flyToFeature(searchResults.value[0])
       }
@@ -758,6 +784,9 @@ function handleSelectFeature(item) {
 
 // 地图点击分发（FR-M2-02/03/04）
 async function handleMapClick(event) {
+  if (isMeasuring()) {
+    return
+  }
   const lon = event.latlng.lng
   const lat = event.latlng.lat
   // 拾取分析范围优先：两次点击定矩形，不触发查询
@@ -849,7 +878,7 @@ async function handleMapClick(event) {
       fillQueryResults(res)
     } else {
       // 点选查询（FR-M2-02）：0 静默；1 直开面板；≥2 列表选择
-      const res = await queryByClick({ lon, lat })
+      const res = await queryByClick({ lon, lat, tolerancePx: 8 })
       if (res.total >= 2) {
         lastQueryType.value = 'clickSelect'
         searchResults.value = res.list
@@ -904,6 +933,9 @@ async function handleThemeChange(mode) {
         // 必须 await：异步失败（边界服务异常等）否则会变成 unhandled rejection，
         // 界面既不报错也不变色，用户只会看到"点了没反应"。
         const result = await applyClassBreaks({ level: classLevel.value, metric: classMetric.value })
+        if (!result) {
+          return
+        }
         const unitText = classLevel.value === 'street' ? '街道' : '区'
         ElMessage.success(`分级设色已生成：${result.breaks.length - 1} 级，覆盖${unitText}边界`)
       } finally {
@@ -956,15 +988,38 @@ function handleExitCompare() {
 function handleChartClick(params) {
   try {
     if (params.seriesType === 'pie' && params.data && params.data.code) {
-      highlightCategory(params.data.code)
+      const res = highlightCategory(params.data.code)
+      if (res.highlighted) {
+        ElMessage.info(`已高亮「${params.data.name}」，再次点击恢复全部`)
+      } else {
+        ElMessage.info('已恢复全部五类设施显示')
+      }
     } else if (params.seriesType === 'bar' && params.data && params.data.code) {
       const center = DISTRICT_CENTERS[params.data.code]
       locateDistrict(params.data.code, center)
+      ElMessage.info(`已定位至${params.name || params.data.code}`)
     }
   } catch (err) {
     console.error('图表联动失败:', err)
     ElMessage.error('联动失败：' + (err.message || '地图尚未就绪'))
   }
+}
+
+async function handleToggleFullscreen() {
+  isFullscreen.value = await toggleFullscreen()
+}
+
+function enterSpatialQueryMode(mode) {
+  clearMeasure()
+  queryMode.value = mode
+  if (mode === 'rect') {
+    rectClicks.value = []
+    ElMessage.info('框选模式：依次点击矩形两个对角')
+  } else {
+    ElMessage.info('周边模式：点击地图取中心')
+  }
+  isPickingOrigin.value = false
+  isPickingRange.value = false
 }
 
 // 空间分析运行（R5 的 T-049/050/051，保持原有装配）
@@ -1044,10 +1099,11 @@ async function handleRunServiceArea() {
       map.removeLayer(focusAreaLayer)
       focusAreaLayer = null
     }
+    const modeText = serviceAreaMode.value === 'WALK' ? '步行' : '车行'
     addAnalysisResult({
       id: `sa-${Date.now()}`,
       type: 'serviceArea',
-      name: `服务区 (${serviceAreaThreshold.value}min)`,
+      name: `服务区 (${modeText} ${serviceAreaThreshold.value}min)`,
       layer,
       geojson: {
         type: 'FeatureCollection',
@@ -1065,6 +1121,7 @@ async function handleRunServiceArea() {
           : `；你的位置不在 ${hit.threshold} 分钟覆盖范围内`
     }
     analysisMessage.value = `服务区生成成功：总小区 ${res.summary.totalCommunity}，未覆盖 ${res.summary.uncoveredCount}${originText}`
+    ElMessage.success(analysisMessage.value)
   } catch (e) {
     // 2002 常见原因是框内设施吸附不到路网（步行网覆盖不足），直接给可操作的提示
     const hint =
@@ -1124,7 +1181,13 @@ async function handleRunAccessibility() {
         originText = `；起点附近 ${near.distanceM} 米的居住点（${near.unitName || near.unitCode}）为 ${near.level} 级，得分 ${near.score}`
       }
     }
+    accessLegendItems.value = (res.breakLabels || []).map((rangeText, idx) => ({
+      level: idx + 1,
+      color: ACCESS_LEVEL_COLORS[idx] || ACCESS_LEVEL_COLORS[ACCESS_LEVEL_COLORS.length - 1],
+      rangeText,
+    }))
     analysisMessage.value = `可达性计算完成（${scopeName}，${res.results.length} 个居住点）：最高分 ${res.stats.max}，平均分 ${res.stats.mean}${originText}`
+    ElMessage.success(analysisMessage.value)
   } catch (e) {
     analysisMessage.value = `可达性计算失败: ${e.message}`
   }
@@ -1142,6 +1205,7 @@ function handleClearAnalysis() {
   focusAreaLayer = null
   hasServiceArea.value = false
   analysisDetailList.value = []
+  accessLegendItems.value = []
   analysisMessage.value = '已清除全部分析图层'
 }
 
@@ -1225,7 +1289,7 @@ async function handleExportReport(format) {
         <button type="button" class="btn" title="距离量算" @click="measure({ mode: 'distance' })">测距</button>
         <button type="button" class="btn" title="面积量算" @click="measure({ mode: 'area' })">测面</button>
         <button type="button" class="btn btn-warning" title="清除量算" @click="clearMeasure">清测</button>
-        <button type="button" class="btn" title="全屏切换" @click="toggleFullscreen">全屏</button>
+        <button type="button" class="btn" title="全屏切换" @click="handleToggleFullscreen">{{ isFullscreen ? '退出全屏' : '全屏' }}</button>
         <button type="button" class="btn btn-primary" title="导出地图截图" @click="screenshot">截图</button>
       </div>
       <div class="user-area">
@@ -1421,7 +1485,7 @@ async function handleExportReport(format) {
                 type="button"
                 class="btn"
                 :class="{ 'btn-primary': queryMode === 'rect' }"
-                @click="queryMode = 'rect'; rectClicks = []; isPickingOrigin = false; isPickingRange = false; ElMessage.info('框选模式：依次点击矩形两个对角')"
+                @click="enterSpatialQueryMode('rect')"
               >
                 框选查询
               </button>
@@ -1429,7 +1493,7 @@ async function handleExportReport(format) {
                 type="button"
                 class="btn"
                 :class="{ 'btn-primary': queryMode === 'nearby' }"
-                @click="queryMode = 'nearby'; isPickingOrigin = false; isPickingRange = false; ElMessage.info('周边模式：点击地图取中心')"
+                @click="enterSpatialQueryMode('nearby')"
               >
                 查附近
               </button>
@@ -1652,6 +1716,13 @@ async function handleExportReport(format) {
             <div class="analysis-actions">
               <button type="button" class="btn btn-danger btn-block" @click="handleClearAnalysis">一键清除全部成果</button>
               <div v-if="analysisMessage" class="status-msg">{{ analysisMessage }}</div>
+              <div v-if="accessLegendItems.length" class="access-legend-box">
+                <div class="access-legend-title">2SFCA 可达性五级图例（绿深 = 可达性高）</div>
+                <div v-for="item in accessLegendItems" :key="item.level" class="access-legend-row">
+                  <span class="access-legend-dot" :style="{ background: item.color }" />
+                  <span>{{ item.level }} 级：{{ item.rangeText }}</span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1722,7 +1793,7 @@ async function handleExportReport(format) {
   background: #1e293b;
   color: #f8fafc;
   border-bottom: 1px solid #334155;
-  z-index: 1000;
+  z-index: 2100;
 }
 .brand-title {
   font-weight: 600;
@@ -2124,6 +2195,55 @@ async function handleExportReport(format) {
   font-size: 12px;
   color: #334155;
   text-align: right;
+}
+.access-legend-box {
+  margin-top: 8px;
+  padding: 8px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #166534;
+}
+.access-legend-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.access-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.access-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid #14532d;
+  flex: none;
+}
+@media (max-width: 1200px) {
+  .app-left-panel {
+    width: 260px;
+  }
+  .app-chart-panel {
+    width: 240px;
+  }
+}
+@media (max-width: 900px) {
+  .app-topbar {
+    height: auto;
+    min-height: 46px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    gap: 6px;
+  }
+  .app-left-panel {
+    width: 240px;
+  }
+  .app-chart-panel {
+    display: none;
+  }
 }
 .app-bottombar {
   height: 32px;

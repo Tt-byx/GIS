@@ -84,6 +84,14 @@ export function toggleFacilityLayer(map, shouldHide) {
 /** @type {Map<string, boolean>} 聚合开启前各设施层的在图状态（用于精确恢复） */
 const facilityLayerOnMapState = new Map()
 
+function bindClusterMarkerClick(marker, map) {
+  marker.on('click', () => {
+    // FR-M3-04 规则 3：点击聚合气泡放大 2 级并居中到该气泡
+    const target = typeof marker.getLatLng === 'function' ? marker.getLatLng() : map.getCenter()
+    map.flyTo(target, map.getZoom() + 2)
+  })
+}
+
 /**
  * 创建聚合图层实例（经插件自带的 CustomMarkerClusterGroup）。
  * zoom < 阈值聚合；点击气泡 zoom+2；icon 由数量决定字号（≥12px）。
@@ -105,10 +113,7 @@ export function createClusterLayer(points, options) {
       this._clusterMarkers = buildClusterMarkers(this._points, this._clusterRadius, map.getZoom())
       for (const marker of this._clusterMarkers) {
         marker.addTo(map)
-        marker.on('click', () => {
-          // FR-M3-04 规则 3：点击聚合气泡放大 2 级
-          map.flyTo(map.getCenter(), map.getZoom() + 2)
-        })
+        bindClusterMarkerClick(marker, map)
       }
       this._zoomHandler = () => this.redraw()
       map.on('zoomend', this._zoomHandler)
@@ -128,6 +133,7 @@ export function createClusterLayer(points, options) {
       this._clusterMarkers = buildClusterMarkers(this._points, this._clusterRadius, map.getZoom())
       for (const marker of this._clusterMarkers) {
         marker.addTo(map)
+        bindClusterMarkerClick(marker, map)
       }
     },
   })

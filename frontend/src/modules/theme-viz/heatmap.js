@@ -89,13 +89,14 @@ export function createHeatmapLayer(points, options) {
     onAdd(map) {
       this._map = map
       const canvas = L.DomUtil.create('canvas', 'gis-heat-canvas', this._heatOptions.pane)
+      canvas.style.position = 'absolute'
       this._canvas = canvas
       this._redrawBound = () => this.redraw()
-      map.on('moveend zoomend resize', this._redrawBound)
+      map.on('moveend zoomend resize viewreset', this._redrawBound)
       this.redraw()
     },
     onRemove(map) {
-      map.off('moveend zoomend resize', this._redrawBound)
+      map.off('moveend zoomend resize viewreset', this._redrawBound)
       if (this._canvas && this._canvas.parentNode) {
         this._canvas.parentNode.removeChild(this._canvas)
       }
@@ -106,6 +107,13 @@ export function createHeatmapLayer(points, options) {
       const canvas = this._canvas
       if (!canvas || typeof canvas.getContext !== 'function') {
         return
+      }
+      if (
+        this._map &&
+        typeof L.DomUtil?.setPosition === 'function' &&
+        typeof this._map.containerPointToLayerPoint === 'function'
+      ) {
+        L.DomUtil.setPosition(canvas, this._map.containerPointToLayerPoint([0, 0]))
       }
       const ctx = canvas.getContext('2d')
       if (!ctx) {

@@ -4,6 +4,7 @@
  */
 import { useMapStore } from '@/stores/mapStore'
 import { getMap } from '@/core/mapInstance'
+import { registerLayer, removeFromMap } from '@/core/layerRegistry'
 
 /** 存储内存中的分析结果详情映射：id -> { id, type, name, layer, geojson, stats } */
 const resultsMap = new Map()
@@ -34,6 +35,12 @@ export function addAnalysisResult({ id, type, name, layer, geojson, stats = {} }
 
   const record = { id, type, name, layer, geojson: fc, stats }
   resultsMap.set(id, record)
+
+  // 同步注册到 layerRegistry，使图层树的显隐开关与透明度滑块能直接控制该分析图层
+  if (layer) {
+    removeFromMap(id)
+    registerLayer(id, layer)
+  }
 
   // 2. 独立图层加入 'analysis' 分组（FR-M4-06 规则 1）
   store.addLayer({
@@ -81,7 +88,8 @@ export function removeAnalysisResult(id) {
   const store = useMapStore()
   const record = resultsMap.get(id)
   if (record) {
-    if (record.layer) {
+    const removed = removeFromMap(id)
+    if (!removed && record.layer) {
       const map = getMap()
       if (map && map.hasLayer(record.layer)) {
         map.removeLayer(record.layer)
@@ -98,8 +106,9 @@ export function removeAnalysisResult(id) {
  */
 export function clearAllAnalysisResults() {
   const map = getMap()
-  resultsMap.forEach((record) => {
-    if (record.layer && map && map.hasLayer(record.layer)) {
+  resultsMap.forEach((record, id) => {
+    const removed = removeFromMap(id)
+    if (!removed && record.layer && map && map.hasLayer(record.layer)) {
       map.removeLayer(record.layer)
     }
   })

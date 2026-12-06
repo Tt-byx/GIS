@@ -24,17 +24,17 @@ const emit = defineEmits(['close'])
 const clampedWidth = computed(() => Math.min(Math.max(props.width, 240), 360))
 
 function handleKeydown(event) {
-  if (event.key === 'Escape') {
+  if ((event.key === 'Escape' || event.code === 'Escape') && props.visible) {
     emit('close')
   }
 }
 
 onMounted(() => {
-  window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('keydown', handleKeydown, true)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('keydown', handleKeydown, true)
 })
 </script>
 
@@ -69,7 +69,7 @@ onBeforeUnmount(() => {
   top: 0;
   right: 0;
   height: 100%;
-  max-width: 360px; /* FR-M2-06 处理规则 1 */
+  max-width: min(360px, 100vw); /* FR-M2-06 处理规则 1 */
   background: #ffffff;
   border-left: 1px solid #e5e7eb;
   box-shadow: -4px 0 12px rgba(0, 0, 0, 0.08);

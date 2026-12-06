@@ -128,6 +128,12 @@ export function buildFacilityLayers(facilities) {
         geometry: { type: 'Point', coordinates: [item.lon, item.lat] },
       }))
     counts[code] = points.length
+    const paneName = `${layerId}-pane`
+    let pane = null
+    if (typeof map.getPane === 'function' && typeof map.createPane === 'function') {
+      pane = map.getPane(paneName) || map.createPane(paneName)
+      pane.style.zIndex = '410'
+    }
     const layer = L.geoJSON(
       { type: 'FeatureCollection', features: points },
       {
@@ -138,11 +144,21 @@ export function buildFacilityLayers(facilities) {
               className: 'facility-symbol-icon',
               iconSize: [14, 14],
             }),
-            title: feature.properties.name || '',
+            ...(pane ? { pane: paneName } : {}),
+            interactive: false,
+            keyboard: false,
           }),
-        interactive: true,
+        interactive: false,
       },
     )
+    if (pane) {
+      layer.setOpacity = (value) => {
+        pane.style.opacity = String(value)
+        if (layer.options) {
+          layer.options.opacity = value
+        }
+      }
+    }
     layer.addTo(map)
     registerLayer(layerId, layer)
     layers[layerId] = layer

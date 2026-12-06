@@ -208,10 +208,7 @@ function buildMapgisLayer(conf) {
   // 必须在挂载后取容器：getContainer() 在 add 之前返回 undefined。
   if (conf.blend) {
     layer.on('add', () => {
-      const el = layer.getContainer && layer.getContainer()
-      if (el) {
-        el.style.mixBlendMode = conf.blend
-      }
+      syncMapgisBlend()
     })
   }
   return layer
@@ -284,10 +281,23 @@ function buildTiandituLayer(type, token, zIndex) {
 // ---------------------------------------------------------------- 来源标注
 
 /**
+ * 同步 MapGIS 本地切片混合模式：仅在与其他底图叠加时开启正片叠底化掉白底，
+ * 单独作为唯一底图时恢复 normal，避免白底与 Leaflet 灰底相乘导致全灰。
+ */
+function syncMapgisBlend() {
+  const layer = activeLayers.get('mapgis')
+  const el = layer && layer.getContainer && layer.getContainer()
+  if (el) {
+    el.style.mixBlendMode = activeLayers.size > 1 ? 'multiply' : 'normal'
+  }
+}
+
+/**
  * 更新底图来源标注（FR-M1-06 处理规则 5）。叠加多层时合并成一行。
  * @param {object} map Leaflet 地图实例
  */
 function updateLabel(map) {
+  syncMapgisBlend()
   const L = globalThis.L
   const names = BASEMAPS.filter((item) => activeLayers.has(item.id)).map((item) => item.name)
   const text = names.length > 0 ? `底图来源：${names.join(' + ')}` : '底图来源：无'

@@ -85,11 +85,14 @@ export function clearSymbolLayer() {
   removeFromMap(SYMBOL_LAYER_ID)
 }
 
+/** 分级设色请求序号：防止异步冷查询并发或切走模式后回写残留图层 */
+let classBreakSeq = 0
+
 /**
  * 分级设色模式（FR-M3-02）：按街道/区设施密度等指标做 5 级设色面图层。
  * 切换指标时 MUST 先清除旧层（FR-M3-02 规则 6，本函数开头即清理）。
  * @param {{level: 'district'|'street', categoryL1?: string, metric?: 'count'|'density'|'perCapita'}} options
- * @returns {Promise<{layer: object, breaks: number[], legendItems: Array<{color: string, rangeText: string}>, hoverOf: Function}>}
+ * @returns {Promise<{layer: object, breaks: number[], legendItems: Array<{color: string, rangeText: string}>, hoverOf: Function} | null>}
  */
 export async function applyClassBreaks({ level, categoryL1 = 'ALL', metric = 'count' } = {}) {
   const map = getMap()
@@ -99,10 +102,14 @@ export async function applyClassBreaks({ level, categoryL1 = 'ALL', metric = 'co
   if (level !== 'district' && level !== 'street') {
     throw new Error("level 仅支持 'district' 或 'street'")
   }
-  clearClassBreaks()
+  const seq = ++classBreakSeq
+  removeFromMap(CLASS_BREAK_LAYER_ID)
 
   // FR-M3-02 规则 1：调 API-04 取 (unitCode, value) 列表（禁止前端汇总）
   const stats = await fetchDistrictStats({ level, categoryL1, metric })
+  if (seq !== classBreakSeq) {
+    return null
+  }
   const valueByUnit = new Map(stats.list.map((row) => [row.unitCode, row]))
   const breaks = calcClassBreaks(stats.list.map((row) => row.value))
   if (!breaks) {
@@ -111,6 +118,10 @@ export async function applyClassBreaks({ level, categoryL1 = 'ALL', metric = 'co
 
   // 边界面要素来自要素服务（FR-M3-02 禁令：不修改原始边界图层几何，本函数新建独立设色层）
   const boundaryFeatures = await fetchBoundaryFeatures(level)
+  if (seq !== classBreakSeq) {
+    return null
+  }
+  removeFromMap(CLASS_BREAK_LAYER_ID)
   const layer = L.geoJSON(
     { type: 'FeatureCollection', features: boundaryFeatures },
     {
@@ -170,6 +181,7 @@ function formatBreak(value) {
  * @returns {void}
  */
 export function clearClassBreaks() {
+  classBreakSeq += 1
   removeFromMap(CLASS_BREAK_LAYER_ID)
 }
 

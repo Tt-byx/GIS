@@ -89,15 +89,23 @@ export function mapGdbFeature(feature) {
       out[GDB_TO_JSON[gdbKey]] = attrs[gdbKey]
     }
   }
+  if ('lon' in out && out.lon !== null && out.lon !== '') {
+    const numLon = Number(out.lon)
+    if (Number.isFinite(numLon)) out.lon = numLon
+  }
+  if ('lat' in out && out.lat !== null && out.lat !== '') {
+    const numLat = Number(out.lat)
+    if (Number.isFinite(numLat)) out.lat = numLat
+  }
   return out
 }
 
 /**
- * 调要素服务查询设施要素。
- * @param {{geometry: object, where?: string}} options geometry 为 zondy.geometry.Polygon
+ * 调要素服务查询设施要素，并按输入多边形做客户端精确空间相交过滤（兜底不同 IGServer 版本对 rings 精度处理的差异）。
+ * @param {{geometry: object, polygonGeo?: object, where?: string}} options geometry 为 zondy.geometry.Polygon
  * @returns {Promise<Array<object>>} 原始要素数组（保证数组，空时为 []）
  */
-async function queryFacilityFeatures({ geometry, where }) {
+async function queryFacilityFeatures({ geometry, polygonGeo, where }) {
   const server = createFeatureServer()
   const res = await server.queryFeatures({
     layerId: FACILITY_SUB_LAYER_ID,
@@ -109,7 +117,17 @@ async function queryFacilityFeatures({ geometry, where }) {
     ...(where ? { where } : {}),
   })
   const featureSet = res && res.data && res.data.featureSet
-  return featureSet && Array.isArray(featureSet.features) ? featureSet.features : []
+  const raw = featureSet && Array.isArray(featureSet.features) ? featureSet.features : []
+  if (!polygonGeo || polygonGeo.type !== 'Polygon') {
+    return raw
+  }
+  return raw.filter((item) => {
+    const coords = item?.geometry?.coordinates
+    if (!Array.isArray(coords) || coords.length < 2) {
+      return false
+    }
+    return turf.booleanPointInPolygon(turf.point(coords), polygonGeo)
+  })
 }
 
 /**
@@ -147,7 +165,19 @@ function showHighlight(rawFeatures) {
   }
   const layer = L.geoJSON(
     { type: 'FeatureCollection', features: rawFeatures },
-    { style: { color: '#F59E0B', weight: 3, fillOpacity: 0.25 }, interactive: false },
+    {
+      style: { color: '#F59E0B', weight: 3, fillOpacity: 0.25 },
+      pointToLayer: (_feature, latlng) =>
+        L.circleMarker(latlng, {
+          radius: 10,
+          color: '#FFFFFF',
+          weight: 3,
+          fillColor: '#F59E0B',
+          fillOpacity: 0.85,
+          interactive: false,
+        }),
+      interactive: false,
+    },
   )
   layer.addTo(map)
   registerLayer(HIGHLIGHT_LAYER_ID, layer)
@@ -188,6 +218,7 @@ export async function queryByGeometry(options) {
   const polygonGeo = normalizeToPolygon(options)
   const rawFeatures = await queryFacilityFeatures({
     geometry: createQueryPolygon(polygonGeo.coordinates),
+    polygonGeo,
   })
   drawQueryShape(polygonGeo)
   showHighlight(rawFeatures)
@@ -217,6 +248,7 @@ export async function searchNearby(options) {
   const where = categoryL1 && categoryL1 !== 'ALL' ? `CAT_L1='${categoryL1}'` : undefined
   const rawFeatures = await queryFacilityFeatures({
     geometry: createQueryPolygon(circleGeo.geometry.coordinates),
+    polygonGeo: circleGeo.geometry,
     where,
   })
 
@@ -276,6 +308,7 @@ export async function queryByClick(options) {
 
   const rawFeatures = await queryFacilityFeatures({
     geometry: createQueryPolygon(bboxGeo.geometry.coordinates),
+    polygonGeo: bboxGeo.geometry,
   })
   const list = rawFeatures.map(mapGdbFeature)
   // facCode 升序展示，与 API-02 的稳定排序语义一致（03 §4 业务规则 3）
@@ -352,10 +385,14 @@ export function highlightFacilities(list, onSelect) {
 }
 
 /**
- * 清除绘制图形与结果高亮（FR-M2-03 处理规则 4：clearGeometry）。
+ * 清除绘制图形与结果高亮（FR-M2-03 处理规则 4：clearGeometry），同步恢复被压暗的设施层透明度。
  * @returns {void}
  */
 export function clearGeometry() {
   removeFromMap(DRAWN_LAYER_ID)
   removeFromMap(HIGHLIGHT_LAYER_ID)
+  for (const id of FACILITY_LAYER_IDS) {
+    const target = getLayer(id)
+    if (target) applyLayerOpacity(target, 1)
+  }
 }

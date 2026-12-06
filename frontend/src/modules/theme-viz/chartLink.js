@@ -21,8 +21,8 @@ import { CATEGORY_SYMBOLS, CATEGORY_ORDER } from '@/config/symbols'
 /** 图表容器固定高度（FR-M3-05 规则 1） */
 export const CHART_HEIGHT_PX = 220
 
-/** 点击扇区后非选中类别的透明度上限（AC-M3-05-1：≤ 0.3） */
-export const DIMMED_OPACITY = 0.3
+/** 点击扇区后非选中类别的透明度上限（AC-M3-05-1：≤ 0.3，设为 0.12 确保密集叠加下对比明显） */
+export const DIMMED_OPACITY = 0.12
 
 /**
  * 三区代码（02 §5 DICT_DISTRICT 种子顺序）。
@@ -155,9 +155,8 @@ export function buildPieOption(pie) {
  */
 export function buildBarOption(bar) {
   return {
-    height: CHART_HEIGHT_PX,
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true },
-    grid: { left: 6, right: 12, top: 18, bottom: 4, containLabel: true },
+    grid: { left: 6, right: 12, top: 24, bottom: 8, containLabel: true },
     xAxis: {
       type: 'category',
       data: bar.map((item) => item.name),

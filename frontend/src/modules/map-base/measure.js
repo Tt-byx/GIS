@@ -76,6 +76,10 @@ function updateTip(tipEl, text) {
   }
 }
 
+export function isMeasuring() {
+  return Boolean(state && !state.finished)
+}
+
 /**
  * 进入量算模式（FR-M1-04 处理规则 1-2）。
  * 左键逐点添加顶点，双击结束并显示最终结果；重复调用会先清除上一轮。
@@ -96,7 +100,7 @@ export function measure({ mode = 'distance', unit = mode === 'area' ? 'm2' : 'm'
   clearMeasure()
   const L = globalThis.L
   const tipEl = createTip(map)
-  state = { mode, unit, points: [], layer: null, tipEl }
+  state = { mode, unit, points: [], layer: null, tipEl, finished: false, onMapClick, onMapDblClick }
 
   updateTip(tipEl, mode === 'distance' ? '单击加点，双击结束（距离量算）' : '单击加点，双击结束（面积量算）')
 
@@ -105,14 +109,20 @@ export function measure({ mode = 'distance', unit = mode === 'area' ? 'm2' : 'm'
   map.doubleClickZoom.disable()
 
   function onMapClick(e) {
-    state.points.push([e.latlng.lng, e.latlng.lat])
+    if (!state || state.finished) return
+    const pt = [e.latlng.lng, e.latlng.lat]
+    const last = state.points[state.points.length - 1]
+    if (last && Math.abs(last[0] - pt[0]) < 1e-8 && Math.abs(last[1] - pt[1]) < 1e-8) {
+      return
+    }
+    state.points.push(pt)
     const latlngs = state.points.map(([lng, lat]) => [lat, lng])
     if (state.layer) {
       map.removeLayer(state.layer)
     }
     state.layer = state.mode === 'distance'
-      ? L.polyline(latlngs, { color: '#185FA5', weight: 3 })
-      : L.polygon(latlngs, { color: '#185FA5', weight: 2, fillOpacity: 0.2 })
+      ? L.polyline(latlngs, { color: '#185FA5', weight: 3, interactive: false })
+      : L.polygon(latlngs, { color: '#185FA5', weight: 2, fillOpacity: 0.2, interactive: false })
     state.layer.addTo(map)
     updateTip(tipEl, liveText())
   }
@@ -129,9 +139,10 @@ export function measure({ mode = 'distance', unit = mode === 'area' ? 'm2' : 'm'
   }
 
   function onMapDblClick() {
-    if (!state) {
+    if (!state || state.finished) {
       return
     }
+    state.finished = true
     let finalText
     if (state.mode === 'distance') {
       const meters = measureLength(state.points)
@@ -153,16 +164,16 @@ export function measure({ mode = 'distance', unit = mode === 'area' ? 'm2' : 'm'
 }
 
 /**
- * 清除量算：移除图形与浮层，解除事件（FR-M1-04 处理规则 5，幂等）。
+ * 清除量算：移除图形与浮层，解除自身事件（FR-M1-04 处理规则 5，幂等；保留地图其他点击监听）。
  */
 export function clearMeasure() {
   const map = getMap()
   if (map && state) {
-    map.off('click')
-    map.off('dblclick')
+    if (state.onMapClick) map.off('click', state.onMapClick)
+    if (state.onMapDblClick) map.off('dblclick', state.onMapDblClick)
     map.doubleClickZoom.enable()
   }
   disposeCurrent()
 }
 
-export default { measure, clearMeasure }
+export default { measure, clearMeasure, isMeasuring }
