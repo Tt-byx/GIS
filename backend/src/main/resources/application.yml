@@ -8,7 +8,7 @@ spring:
   datasource:
     url: jdbc:mysql://127.0.0.1:3306/gis_facility?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&connectTimeout=2000&socketTimeout=3000
     username: ${DB_USER:root}
-    password: ${DB_PASS:}
+    password: ${DB_PASS:123456}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       connection-timeout: 2000
@@ -54,11 +54,11 @@ manager:
   ip: 127.0.0.1
   port: 9999
   username: ${MANAGER_USER:admin}
-  password: ${MANAGER_PASS:}
+  password: ${MANAGER_PASS:sa.mapgis}
   timeoutMs: 60000
 
 amap:
-  key: ${AMAP_KEY:}
+  key: ${AMAP_KEY:9ae54e6d5e10b6de04c46780d000c4d1}
 
 od:
   # 以 OD_MATRIX_META.FILE_PATH 为准（2026-12-01 由 ./data/od_matrix.csv 统一到此路径）
