@@ -11,7 +11,7 @@ import { createFeatureServer, createQueryPolygon } from '@/core/serviceFactory'
 import { getMap } from '@/core/mapInstance'
 import { registerLayer, removeFromMap, getLayer } from '@/core/layerRegistry'
 import { applyLayerOpacity } from '@/core/layerOpacity'
-import { FACILITY_LAYER_IDS } from './facilityData'
+import { FACILITY_LAYER_IDS, getCachedFacilities } from './facilityData'
 
 /** 查询高亮期间其它设施层的透明度（把注意力让给命中结果） */
 const DIM_OPACITY = 0.25
@@ -130,6 +130,57 @@ async function queryFacilityFeatures({ geometry, polygonGeo, where }) {
   })
 }
 
+// ============================================================
+// 本地缓存兜底（2026-12-06 验收发现）
+//
+// IGServer 10.7 本环境的 FeatureServer/MapServer 空间查询对 Polygon/Envelope 几何
+// 一律返回空（只支持 where 属性过滤），点选/框选/周边查询因此全部查不到设施。
+// 设施图层本身已由 API-02 全量缓存（getCachedFacilities），这里在服务端返回空时
+// 用同一份缓存做本地空间过滤兜底，保证 FR-M2-02/03/04 可用；服务端一旦返回结果，
+// 仍以服务端为准（不改变原有链路与单测契约）。
+// ============================================================
+
+/** @returns {Array<object>} API-02 缓存的全量设施（未加载时为空数组） */
+function cachedFacilities() {
+  try {
+    return getCachedFacilities() || []
+  } catch {
+    return []
+  }
+}
+
+/** 设施对象 → GeoJSON Point Feature（供 showHighlight 复用） */
+function facilityToFeature(item) {
+  return {
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [item.lon, item.lat] },
+    properties: {},
+  }
+}
+
+/** 屏幕像素距离最近的点选设施（点选查询兜底：优先精确命中点中的符号） */
+function nearestCachedByPixel(lon, lat, tolerancePx) {
+  const map = getMap()
+  if (!map) {
+    return null
+  }
+  const target = map.latLngToContainerPoint([lat, lon])
+  let best = null
+  let bestDistance = tolerancePx
+  for (const item of cachedFacilities()) {
+    if (!Number.isFinite(item.lon) || !Number.isFinite(item.lat)) {
+      continue
+    }
+    const point = map.latLngToContainerPoint([item.lat, item.lon])
+    const distance = target.distanceTo(point)
+    if (distance < bestDistance) {
+      bestDistance = distance
+      best = item
+    }
+  }
+  return best
+}
+
 /**
  * 把查询图形绘制到地图（FR-M2-04 处理规则 4：界面 MUST 显示搜索圈）。
  * @param {object} polygonGeo GeoJSON Polygon
@@ -216,13 +267,32 @@ function normalizeToPolygon({ shape, geometry, radius }) {
  */
 export async function queryByGeometry(options) {
   const polygonGeo = normalizeToPolygon(options)
-  const rawFeatures = await queryFacilityFeatures({
-    geometry: createQueryPolygon(polygonGeo.coordinates),
-    polygonGeo,
-  })
+  let rawFeatures = []
+  try {
+    rawFeatures = await queryFacilityFeatures({
+      geometry: createQueryPolygon(polygonGeo.coordinates),
+      polygonGeo,
+    })
+  } catch (err) {
+    console.warn('要素服务空间查询失败，回退本地缓存', err)
+  }
   drawQueryShape(polygonGeo)
-  showHighlight(rawFeatures)
-  const list = rawFeatures.map(mapGdbFeature)
+  let list = rawFeatures.map(mapGdbFeature)
+  let highlightFeatures = rawFeatures
+  if (list.length === 0) {
+    // 服务端 Polygon 空间查询为空（本环境 IGServer 限制）：用 API-02 缓存做相交过滤
+    const hits = cachedFacilities().filter(
+      (item) =>
+        Number.isFinite(item.lon) &&
+        Number.isFinite(item.lat) &&
+        turf.booleanPointInPolygon(turf.point([item.lon, item.lat]), polygonGeo),
+    )
+    if (hits.length > 0) {
+      list = hits
+      highlightFeatures = hits.map(facilityToFeature)
+    }
+  }
+  showHighlight(highlightFeatures)
   eventBus.emit(EVENTS.QUERY_RESULT, { total: list.length, list })
   return { total: list.length, list }
 }
@@ -246,11 +316,16 @@ export async function searchNearby(options) {
   // FR-M2-04 处理规则 1：前端用 Turf.buffer 生成圆多边形（steps=64 保证圆滑）
   const circleGeo = turf.buffer(center, radius, { units: 'meters', steps: 64 })
   const where = categoryL1 && categoryL1 !== 'ALL' ? `CAT_L1='${categoryL1}'` : undefined
-  const rawFeatures = await queryFacilityFeatures({
-    geometry: createQueryPolygon(circleGeo.geometry.coordinates),
-    polygonGeo: circleGeo.geometry,
-    where,
-  })
+  let rawFeatures = []
+  try {
+    rawFeatures = await queryFacilityFeatures({
+      geometry: createQueryPolygon(circleGeo.geometry.coordinates),
+      polygonGeo: circleGeo.geometry,
+      where,
+    })
+  } catch (err) {
+    console.warn('要素服务周边查询失败，回退本地缓存', err)
+  }
 
   const list = []
   for (const raw of rawFeatures) {
@@ -263,10 +338,28 @@ export async function searchNearby(options) {
     item.distanceM = Math.round(meters) // MUST 整数米（FR-M2-04 规则 3）
     list.push(item)
   }
+  let highlightFeatures = rawFeatures
+  if (list.length === 0) {
+    // 服务端空间查询为空（本环境限制）：用 API-02 缓存按圆半径过滤
+    const hits = cachedFacilities()
+      .filter((item) => Number.isFinite(item.lon) && Number.isFinite(item.lat))
+      .filter((item) => !where || item.categoryL1 === categoryL1)
+      .map((item) => ({
+        ...item,
+        distanceM: Math.round(
+          turf.distance(turf.point([item.lon, item.lat]), center, { units: 'meters' }),
+        ),
+      }))
+      .filter((item) => item.distanceM <= radius)
+    if (hits.length > 0) {
+      list.push(...hits)
+      highlightFeatures = hits.map(facilityToFeature)
+    }
+  }
   list.sort((a, b) => a.distanceM - b.distanceM) // 升序（FR-M2-04 规则 3）
 
   drawQueryShape(circleGeo)
-  showHighlight(rawFeatures)
+  showHighlight(highlightFeatures)
   eventBus.emit(EVENTS.QUERY_RESULT, { total: list.length, list })
   return { total: list.length, list }
 }
@@ -306,11 +399,32 @@ export async function queryByClick(options) {
   const dLat = Math.abs(northPoint.geometry.coordinates[1] - lat)
   const bboxGeo = turf.bboxPolygon([lon - dLon, lat - dLat, lon + dLon, lat + dLat])
 
-  const rawFeatures = await queryFacilityFeatures({
-    geometry: createQueryPolygon(bboxGeo.geometry.coordinates),
-    polygonGeo: bboxGeo.geometry,
-  })
-  const list = rawFeatures.map(mapGdbFeature)
+  let rawFeatures = []
+  try {
+    rawFeatures = await queryFacilityFeatures({
+      geometry: createQueryPolygon(bboxGeo.geometry.coordinates),
+      polygonGeo: bboxGeo.geometry,
+    })
+  } catch (err) {
+    console.warn('要素服务点选查询失败，回退本地缓存', err)
+  }
+  let list = rawFeatures.map(mapGdbFeature)
+  if (list.length === 0) {
+    // 服务端空间查询为空（本环境限制）：优先命中屏幕上点中的那个符号，
+    // 命中 1 个即打开属性面板；否则退化为容差矩形内的本地过滤。
+    const nearest = nearestCachedByPixel(lon, lat, tolerancePx)
+    if (nearest) {
+      list = [nearest]
+    } else {
+      list = cachedFacilities().filter(
+        (item) =>
+          Number.isFinite(item.lon) &&
+          Number.isFinite(item.lat) &&
+          Math.abs(item.lon - lon) <= dLon &&
+          Math.abs(item.lat - lat) <= dLat,
+      )
+    }
+  }
   // facCode 升序展示，与 API-02 的稳定排序语义一致（03 §4 业务规则 3）
   list.sort((a, b) => String(a.facCode || '').localeCompare(String(b.facCode || '')))
 

@@ -10,6 +10,11 @@
 
 只依赖标准库，不引 requests。API-02 依赖 IGServer 已发布要素服务：
 服务未发布时接口按契约返回 2002，本脚本记为 SKIP 而不是 FAIL（不是接口 bug，见 docs/接口约定.md §11-6）。
+
+鉴权（2026-12-06）：除登录/注册/健康检查外，`/api/v1/**` 已要求 `Authorization: Bearer <token>`
+（T-024 之后的登录注册功能）。脚本启动时自动登录；账号可用环境变量
+`API_USER` / `API_PASS` 指定（缺省 check_api / Check@Api123），不存在则先注册再登录。
+也可以用 `API_TOKEN` 直接注入现成令牌。
 """
 from __future__ import annotations
 
@@ -29,6 +34,7 @@ LOG = ROOT / "scripts" / ".log" / "CHK-API.log"
 FAILS: list[str] = []
 SKIPS: list[str] = []
 PASSES: list[str] = []
+TOKEN: str = ""
 
 
 def log(line: str = "") -> None:
@@ -44,11 +50,42 @@ def http(method: str, path: str, body: dict | None = None, timeout: int = 60):
     req = urllib.request.Request(url, data=data, method=method)
     if body is not None:
         req.add_header("Content-Type", "application/json")
+    if TOKEN and not path.startswith("/api/v1/auth/"):
+        req.add_header("Authorization", "Bearer " + TOKEN)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
+
+
+def ensure_login() -> str:
+    """登录拿令牌；账号不存在则自动注册。返回空串表示失败。"""
+    global TOKEN
+    token = os.environ.get("API_TOKEN", "").strip()
+    if token:
+        TOKEN = token
+        log("使用环境变量 API_TOKEN")
+        return token
+    user = os.environ.get("API_USER", "check_api")
+    password = os.environ.get("API_PASS", "Check@Api123")
+    # 先尝试登录
+    for attempt in ("login", "register+login"):
+        _, _, raw = http("POST", "/api/v1/auth/login", {"username": user, "password": password})
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            data = {}
+        if data.get("code") == 0:
+            TOKEN = data["data"]["token"]
+            log(f"登录成功 username={user}（{attempt}）")
+            return TOKEN
+        if attempt == "login":
+            # 账号不存在时注册（已存在会返回 1006，忽略后二次登录即可暴露真实原因）
+            http("POST", "/api/v1/auth/register",
+                 {"username": user, "password": password, "realName": "接口自检"})
+    log(f"[FAIL] 自动登录失败 username={user}（可用 API_TOKEN/API_USER/API_PASS 指定）")
+    return ""
 
 
 def envelope(path: str, method: str = "GET", body: dict | None = None, timeout: int = 60):
@@ -125,6 +162,11 @@ def api02_query():
 def api03_suggest():
     kw = urllib.parse.quote("红钢城")
     _, data = envelope(f"/api/v1/facilities/suggest?kw={kw}&city={urllib.parse.quote('武汉')}")
+    if data["code"] in (3001, 5000):
+        # 未注入 AMAP_KEY（环境变量）时的部署配置缺失：不是接口 bug，
+        # 但部署验收 MUST 注入后再跑这一项，否则演示第 6 步名称补全会失败。
+        log(f"[SKIP] API-03 高德 Key 未注入或上游不可用：code={data['code']} msg={data['msg']}")
+        return "SKIP"
     assert data["code"] == 0, f"code={data['code']} msg={data['msg']}"
     items = data["data"]["list"]
     assert isinstance(items, list), "list 不是数组"
@@ -216,6 +258,9 @@ def main() -> int:
     LOG.parent.mkdir(parents=True, exist_ok=True)
     LOG.write_text("", encoding="utf-8")  # 每次重跑覆盖，避免历史 FAIL 混进来
     log(f"API_BASE={BASE} python={sys.version.split()[0]}")
+    if not ensure_login():
+        print(f"CHECK CHK-API FAIL 无法登录（{BASE}）：请检查后端/账号配置 | 详见 {LOG}")
+        return 2
     started = time.time()
 
     checks = [
@@ -236,7 +281,7 @@ def main() -> int:
     elapsed = time.time() - started
     detail = f"{len(PASSES)} pass"
     if SKIPS:
-        detail += f", {len(SKIPS)} skip({SKIPS[0]}: IGServer 未发布)"
+        detail += f", {len(SKIPS)} skip({SKIPS[0]})"
     if FAILS:
         print(f"CHECK CHK-API FAIL {len(FAILS)} failed: {FAILS[0][:120]} | 详见 {LOG}")
         return 1
