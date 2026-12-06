@@ -167,3 +167,29 @@ CREATE TABLE SYS_CONFIG (
   UPDATED_AT DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (CFG_KEY)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统配置（含地图 Key 等）';
+
+-- ------------------------------------------------------------
+-- 11. 平台用户与登录令牌（2026-12-06 新增）
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS SYS_USER (
+  ID            BIGINT       NOT NULL AUTO_INCREMENT      COMMENT '用户主键',
+  USERNAME      VARCHAR(32)  NOT NULL                     COMMENT '登录名，3–32 位字母/数字/下划线',
+  PASSWORD_HASH VARCHAR(128) NOT NULL                     COMMENT 'PBKDF2-HmacSHA256 摘要（十六进制）',
+  SALT          VARCHAR(32)  NOT NULL                     COMMENT '每用户独立随机盐（十六进制）',
+  REAL_NAME     VARCHAR(32)  NULL                         COMMENT '显示名',
+  ROLE          VARCHAR(16)  NOT NULL DEFAULT 'USER'      COMMENT '角色：USER/ADMIN',
+  STATUS        TINYINT      NOT NULL DEFAULT 1           COMMENT '1 可用，0 停用',
+  CREATE_TIME   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '注册时间',
+  LAST_LOGIN    DATETIME     NULL                         COMMENT '最后登录时间',
+  PRIMARY KEY (ID),
+  UNIQUE KEY UK_SYS_USER_NAME (USERNAME)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台用户';
+
+CREATE TABLE IF NOT EXISTS SYS_TOKEN (
+  TOKEN       VARCHAR(64) NOT NULL                        COMMENT '登录令牌（64 位十六进制）',
+  USER_ID     BIGINT      NOT NULL                        COMMENT '所属用户',
+  EXPIRE_TIME DATETIME    NOT NULL                        COMMENT '过期时间（签发后 7 天）',
+  CREATE_TIME DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '签发时间',
+  PRIMARY KEY (TOKEN),
+  KEY IDX_TOKEN_USER (USER_ID)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录令牌';
