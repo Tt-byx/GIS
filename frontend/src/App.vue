@@ -55,6 +55,18 @@ function handleLoginSuccess() {
   window.location.reload()
 }
 
+// 登录态由未登录 → 已登录时整页刷新。
+// 不能只依赖 LoginView 的 @success：auth.login 写入令牌后 Vue 会立即重渲染并卸载 LoginView，
+// Vue 3 对已卸载组件的 emit 直接忽略，回调不会触发，结果是主界面渲染了但地图从未初始化（白屏）。
+watch(
+  () => auth.isLoggedIn,
+  (loggedIn) => {
+    if (loggedIn) {
+      window.location.reload()
+    }
+  },
+)
+
 /** 退出登录 */
 async function handleLogout() {
   await auth.logout()

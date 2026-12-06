@@ -6,7 +6,7 @@
       <p class="brand-sub">青山 · 武昌 · 汉阳 ｜ 五类设施空间查询与可达性分析</p>
 
       <ul class="brand-points">
-        <li><span class="dot dot-edu"></span>五类设施 5,530 个，覆盖 36 个街道</li>
+        <li><span class="dot dot-edu"></span>五类设施覆盖 36 个街道，支持空间查询与专题制图</li>
         <li><span class="dot dot-med"></span>路网服务区与 2SFCA 可达性分析</li>
         <li><span class="dot dot-cul"></span>统计报表与成果导出</li>
       </ul>
